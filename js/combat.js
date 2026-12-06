@@ -594,7 +594,7 @@
     }
 
     if (!tgt && p.homeCursor) {
-      var ap = aimPoint(state);
+      var ap = fireAimPoint(state);
       var cdx = ap.x - p.x;
       var cdy = ap.y - p.y;
       if (cdx * cdx + cdy * cdy > 64 * 64) tgt = ap;
@@ -8482,23 +8482,53 @@
     return false;
   }
 
-  function aimPoint(state) {
-    if (
-      G.save && G.save.opt && G.save.opt("autoAim") &&
-      state && state.mode === "play" && !state.paused && !state.defeat &&
-      !skillAimBusy(state)
-    ) {
-      if (!(state.timeLock && state.timeLock.phase !== "slow") && !(G.invasion && G.invasion.cinematic(state)) && !state.arklanGullet) {
-        var lock = nearestEdge(state.enemies, state.squad.x, state.squad.y);
-        if (lock) return { x: lock.x, y: lock.y };
+  function autoAimValid(e) {
+    if (!unitHittable(e)) return false;
+    if (e.scenery || e.fake || e.decoy) return false;
+    return true;
+  }
+
+  function autoAimPick(state) {
+    if (!state || !state.enemies || !state.enemies.length) return null;
+    var squad = state.squad || { x: 0, y: 0 };
+    var best = null;
+    var bestD = 1e9;
+    for (var i = 0; i < state.enemies.length; i++) {
+      var e = state.enemies[i];
+      if (!autoAimValid(e)) continue;
+      var d = edgeDist(squad, e);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
       }
     }
+    return best;
+  }
+
+  function aimPoint(state) {
+    if (state && state._autoCastAim) return { x: state._autoCastAim.x, y: state._autoCastAim.y };
     if (state.pointer && state.pointer.x != null) return { x: state.pointer.x, y: state.pointer.y };
     return { x: state.squad.x, y: state.squad.y - 40 };
   }
 
+  function fireAimPoint(state) {
+    if (state && state._autoCastAim) return { x: state._autoCastAim.x, y: state._autoCastAim.y };
+    var aimOn = G.save && G.save.opt && G.save.opt("autoAim");
+    if (
+      aimOn &&
+      state && state.mode === "play" && !state.paused && !state.defeat &&
+      !skillAimBusy(state)
+    ) {
+      if (!(state.timeLock && state.timeLock.phase !== "slow") && !(G.invasion && G.invasion.cinematic(state)) && !state.arklanGullet) {
+        var lock = autoAimPick(state);
+        if (lock) return { x: lock.x, y: lock.y };
+      }
+    }
+    return aimPoint(state);
+  }
+
   function playBlocked(state) {
-    if (!state || state.paused || state.userPaused || state.stageOutro || state.defeat) return true;
+    if (!state || state.paused || state.userPaused || state.stageOutro || state.stageIntro || state.defeat) return true;
     if (state.pendingMerge || state.archiveMenu) return true;
     if (G.invasion && G.invasion.cinematic(state)) return true;
     if (state.timeLock && state.timeLock.phase !== "slow") return true;
@@ -8518,13 +8548,8 @@
     var skillOn = G.save && G.save.opt && G.save.opt("autoSkill");
     var radialBusy = skillAimBusy(state);
     if (aimOn) {
-      var t = nearestEdge(state.enemies, state.squad.x, state.squad.y);
+      var t = autoAimPick(state);
       if (t) {
-        if (!radialBusy) {
-          state.pointer.x = t.x;
-          state.pointer.y = t.y;
-          state.pointer.live = true;
-        }
         if (!state.pointer.altHold) {
           state.pointer.fireHold = true;
           state.pointer.autoFire = true;
@@ -8554,7 +8579,7 @@
   }
 
   function aimAngle(state, from) {
-    var p = aimPoint(state);
+    var p = fireAimPoint(state);
     from = from || state.squad;
     return Math.atan2(p.y - from.y, p.x - from.x);
   }
@@ -8569,7 +8594,20 @@
   }
 
   function fireTarget(state, u, range) {
-    return aimTarget(state, u, range);
+    var aimOn = G.save && G.save.opt && G.save.opt("autoAim");
+    if (aimOn && !skillAimBusy(state)) {
+      var lock = autoAimPick(state);
+      if (lock) {
+        if (u && range != null && edgeDist(u, lock) > range) return null;
+        return lock;
+      }
+    }
+    var p = fireAimPoint(state);
+    var t = nearestEdge(state.enemies, p.x, p.y);
+    if (!t) return null;
+    if (edgeDist(p, t) > AIM_SNAP) return null;
+    if (u && range != null && edgeDist(u, t) > range) return null;
+    return t;
   }
 
   function readMoveDir(state) {
@@ -8590,7 +8628,7 @@
   }
 
   function tryDash(state) {
-    if (state.paused || state.userPaused || state.stageOutro || state.defeat || (G.invasion && G.invasion.cinematic(state))) return false;
+    if (state.paused || state.userPaused || state.stageOutro || state.stageIntro || state.defeat || (G.invasion && G.invasion.cinematic(state))) return false;
     if (state.arklanGullet || state.arklanSpit) return false;
     if (state.glinderBurn || (state.glinderMaze && state.glinderMaze.phase === "build")) return false;
     if (state.timeLock && state.timeLock.phase !== "slow") return false;
@@ -8718,7 +8756,7 @@
       state.dashSlideT = 0;
       return;
     }
-    if (state.stageOutro || (state.timeLock && state.timeLock.phase !== "slow") || (G.invasion && G.invasion.cinematic(state)) || (state.glinderMaze && state.glinderMaze.phase === "build") || state.glinderBurn || state.glinderDeath) {
+    if (state.stageOutro || state.stageIntro || (state.timeLock && state.timeLock.phase !== "slow") || (G.invasion && G.invasion.cinematic(state)) || (state.glinderMaze && state.glinderMaze.phase === "build") || state.glinderBurn || state.glinderDeath) {
       state.dashActive = false;
       state.dashT = 0;
       state.dashSlideT = 0;
@@ -8746,6 +8784,8 @@
       state.squad.vy = 0;
       return;
     }
+    if (state.stageIntro) return;
+    if (state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "fade")) return;
     var walkSp = SQUAD_SPEED * speedMul;
     var vx = 0;
     var vy = 0;
@@ -8971,6 +9011,9 @@
           if (state.stageOutro && state.stageOutro.phase === "march") {
             follow = 10;
             face(u, u.x, u.y - 40, dt);
+          } else if (state.stageIntro) {
+            follow = 10;
+            face(u, u.x, u.y - 40, dt);
           }
           u.x += dx * Math.min(1, dt * follow);
           u.y += dy * Math.min(1, dt * follow);
@@ -8992,12 +9035,12 @@
         hurt(state, u, (u.burnDps || 8) * dt, u.x, u.y, false, { trueDmg: true });
         if (u.burnT <= 0) u.burnDps = 0;
       }
-      var cursor = aimPoint(state);
-      if (!(state.stageOutro && state.stageOutro.phase === "march")) {
-        face(u, cursor.x, cursor.y, dt);
+      var faceP = fireAimPoint(state);
+      if (!(state.stageOutro && state.stageOutro.phase === "march") && !state.stageIntro) {
+        face(u, faceP.x, faceP.y, dt);
       }
     }
-    separateBodies(state.units, state, !(state.stageOutro && state.stageOutro.phase === "march"));
+    separateBodies(state.units, state, !(state.stageOutro && state.stageOutro.phase === "march") && !state.stageIntro);
     if (cmd) {
       cmd.x = state.squad.x;
       cmd.y = state.squad.y;
@@ -9869,7 +9912,7 @@
           if (p.team === "player") {
             if (p.homeId) tgt = findEnemy(state, p.homeId);
             if (!tgt) {
-              var ap = aimPoint(state);
+              var ap = fireAimPoint(state);
               tgt = { x: ap.x, y: ap.y };
             }
           } else {
@@ -10688,6 +10731,7 @@
     activesOf: activesOf,
     useActive: useActive,
     aimPoint: aimPoint,
+    fireAimPoint: fireAimPoint,
     aimAngle: aimAngle,
     aimTarget: aimTarget,
     aimGhost: aimGhost,

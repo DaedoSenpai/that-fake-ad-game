@@ -601,6 +601,22 @@
     return Math.atan2(dy, dx);
   }
 
+  function firePoint(state) {
+    if (C().fireAimPoint) return C().fireAimPoint(state);
+    return aim(state);
+  }
+
+  function fireAng(state, from) {
+    var p = firePoint(state);
+    var dx = p.x - from.x;
+    var dy = p.y - from.y;
+    if (dx * dx + dy * dy < 16) {
+      var md = state.moveDir || { x: 0, y: -1 };
+      return Math.atan2(md.y, md.x);
+    }
+    return Math.atan2(dy, dx);
+  }
+
   function delayedMouse(state, lag) {
     var hist = state.mouseHist;
     var t = (state.time || 0) - lag;
@@ -765,7 +781,7 @@
 
   function guerrillaSlice(dx, dy) {
     var dist = hypot(dx, dy);
-    if (dist < 28) return null;
+    if (dist < 22) return null;
     var a = Math.atan2(dy, dx) + Math.PI / 2;
     if (a < 0) a += Math.PI * 2;
     if (a < Math.PI / 3 || a >= (Math.PI * 5) / 3) return "square";
@@ -775,7 +791,7 @@
 
   function turretSlice(dx, dy) {
     var dist = hypot(dx, dy);
-    if (dist < 28) return null;
+    if (dist < 22) return null;
     var a = Math.atan2(dy, dx);
     if (a >= -Math.PI * 0.75 && a < -Math.PI * 0.25) return "triangle";
     if (a >= -Math.PI * 0.25 && a < Math.PI * 0.25) return "circle";
@@ -1176,10 +1192,12 @@
   }
 
   function autoCast(state) {
-    if (!state || state.paused || state.stageOutro || state.defeat) return;
+    if (!state || state.paused || state.stageOutro || state.stageIntro || state.defeat) return;
     if (state.guerrillaMenu || state.forceMenu || state.turretMenu || state.bombLine || state.mineDraw) return;
-    if (state.pointer && state.pointer.altHold && !state.pointer.autoFire) return;
-    var p = aim(state);
+    if (state.pointer && state.pointer.altHold) return;
+    if (state.supportAim) return;
+    var p = firePoint(state);
+    state._autoCastAim = { x: p.x, y: p.y };
     var list = C().activesOf(state);
     var fired = 0;
     var skip = {
@@ -1195,27 +1213,45 @@
       hijack: 1,
       double_shotgun: 1,
       bucknade: 1,
-      blood_rift: 1,
-      force_pull: 1,
-      force_menu: 1,
-      guerrilla: 1,
-      deploy: 1
+      blood_rift: 1
     };
-    for (var i = 0; i < list.length && fired < 2; i++) {
-      var u = list[i];
-      if (!u || u.activeCd > 0 || u.activeHeld) continue;
-      var id = u.def.active.id;
-      if (skip[id]) continue;
-      var ok = false;
-      if (id === "airstrike") {
-        if (state.bombPending) continue;
-        state.bombPending = { x0: p.x, y0: p.y - 36, x1: p.x, y1: p.y + 36, t: 0.28 };
-        putActiveOnCd(state, "airstrike");
-        ok = true;
-      } else {
-        ok = C().useActive(state, i) !== false;
+    try {
+      for (var i = 0; i < list.length && fired < 2; i++) {
+        var u = list[i];
+        if (!u || u.activeCd > 0 || u.activeHeld) continue;
+        if (!u.def || !u.def.active) continue;
+        var id = u.def.active.id;
+        if (skip[id]) continue;
+        var ok = false;
+        if (id === "airstrike") {
+          if (state.bombPending) continue;
+          state.bombPending = { x0: p.x, y0: p.y - 36, x1: p.x, y1: p.y + 36, t: 0.28 };
+          putActiveOnCd(state, "airstrike");
+          ok = true;
+        } else if (id === "guerrilla") {
+          ok = !!guerrillaFireAt(state, "triangle", p.x, p.y);
+        } else if (id === "force_menu") {
+          ok = !!forceFireAt(state, u, "push", p.x, p.y);
+        } else if (id === "deploy") {
+          if ((state.scrap || 0) < 10) continue;
+          state.scrap -= 10;
+          deployTurret(state, "mg", { x: p.x, y: p.y });
+          putActiveOnCd(state, "deploy");
+          ok = true;
+        } else if (id === "force_pull") {
+          ok = !!forcePullWell(state, u, p);
+          if (ok) {
+            ensure(state);
+            state.forceOrders.pull = forceCd("pull");
+            u.activeFlash = 0.45;
+          }
+        } else {
+          ok = C().useActive(state, i) !== false;
+        }
+        if (ok) fired++;
       }
-      if (ok) fired++;
+    } finally {
+      state._autoCastAim = null;
     }
   }
 
@@ -1247,9 +1283,13 @@
 
   function onAltDown(state) {
     ensure(state);
-    if (state.paused || state.stageOutro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock) return;
+    if (state.paused || state.stageOutro || state.stageIntro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock) return;
     state.pointer.altHold = true;
     state.pointer.altFrom = { x: aim(state).x, y: aim(state).y };
+    if (state.pointer.autoFire) {
+      state.pointer.fireHold = false;
+      state.pointer.autoFire = false;
+    }
 
     if (state.arklanGullet) return;
     var u = selectedUnit(state);
@@ -3392,7 +3432,7 @@
 
   function forceSlice(dx, dy) {
     var dist = hypot(dx, dy);
-    if (dist < 28) return null;
+    if (dist < 22) return null;
     var a = Math.atan2(dy, dx) + Math.PI / 2;
     if (a < 0) a += Math.PI * 2;
     if (a < Math.PI / 4 || a >= Math.PI * 7 / 4) return "push";
@@ -3422,8 +3462,8 @@
     forceFireAt(state, u, m.hover, m.x, m.y);
   }
 
-  function forcePushWave(state, u) {
-    var aimP = aim(state);
+  function forcePushWave(state, u, at) {
+    var aimP = at || aim(state);
     var ox = state.squad.x;
     var oy = state.squad.y;
     var ang = Math.atan2(aimP.y - oy, aimP.x - ox);
@@ -3472,8 +3512,8 @@
     return true;
   }
 
-  function forcePullWell(state, u) {
-    var aimP = aim(state);
+  function forcePullWell(state, u, at) {
+    var aimP = at || aim(state);
     var cx = aimP.x;
     var cy = aimP.y;
     var r = 336;
@@ -3671,10 +3711,11 @@
       state.floaters.push(G.createFloater(u.x, u.y - 18, "em recarga", "#e8b0ff"));
       return false;
     }
+    var at = { x: x, y: y };
     var ok = false;
-    if (kind === "push") ok = forcePushWave(state, u);
-    else if (kind === "pull") ok = forcePullWell(state, u);
-    else if (kind === "saber") ok = throwSaber(state, u, { x: x, y: y });
+    if (kind === "push") ok = forcePushWave(state, u, at);
+    else if (kind === "pull") ok = forcePullWell(state, u, at);
+    else if (kind === "saber") ok = throwSaber(state, u, at);
     else if (kind === "spin") ok = saberWhirl(state, u, x, y);
     if (ok) {
       o[kind] = forceCd(kind);
@@ -5202,9 +5243,9 @@
     guerrillaTick(state, dt);
     tickSupport(state, dt);
     forceOrdersTick(state, dt);
-    if (state.guerrillaMenu && state.pointer && state.pointer.altHold) guerrillaUpdateMenu(state);
-    if (state.forceMenu && state.pointer && state.pointer.altHold) updateForceMenu(state);
-    if (state.turretMenu && state.pointer && state.pointer.altHold) {
+    if (state.guerrillaMenu) guerrillaUpdateMenu(state);
+    if (state.forceMenu) updateForceMenu(state);
+    if (state.turretMenu) {
       var tm = state.turretMenu;
       var tp = aim(state);
       tm.hover = turretSlice(tp.x - tm.x, tp.y - tm.y);
@@ -6875,7 +6916,7 @@
   }
 
   function playerShoot(state, dt) {
-    if (state.stageOutro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock) return;
+    if (state.stageOutro || state.stageIntro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock) return;
     ensure(state);
     var firing = !!(state.pointer && state.pointer.fireHold);
     var sfx = false;
@@ -6913,16 +6954,16 @@
       if (u.veilFogT > 0) rate *= 0.55;
       u.cooldown = 1 / (u.def.fire * rate);
 
-      var ang = mouseAng(state, u);
+      var ang = fireAng(state, u);
+      var at = firePoint(state);
       if (kind === "torreta" && turretTgt) ang = angTo(u, turretTgt);
       if (kind === "helicoptero") {
-        var delayed = delayedMouse(state, 0.5);
-        ang = Math.atan2(delayed.y - u.y, delayed.x - u.x);
+        ang = Math.atan2(at.y - u.y, at.x - u.x);
       }
       if ((u.stormT || 0) > 0) ang += (Math.random() - 0.5) * 1.45;
 
       if (kind === "psiquico") {
-        var psiSpot = C().nearest(state.enemies, aim(state).x, aim(state).y);
+        var psiSpot = C().nearest(state.enemies, at.x, at.y);
         bolt(state, u, ang, {
           homing: !!psiSpot,
           homeId: psiSpot ? psiSpot.id : 0,
@@ -6940,7 +6981,7 @@
           lifeDist: u.def.range
         });
       } else if (kind === "sniper") {
-        var cd = hypot(aim(state).x - state.squad.x, aim(state).y - state.squad.y);
+        var cd = hypot(at.x - state.squad.x, at.y - state.squad.y);
         bolt(state, u, ang, { pierce: true, hitsLeft: 8, dmgMul: 0.4 + Math.min(2.1, cd / 280), r: 4, homing: false });
       } else if (kind === "metralhador") {
         if ((state.mgFocusT || 0) > 0) {
@@ -6955,7 +6996,7 @@
           glowShot: true
         });
       } else if (kind === "observador") {
-        var spot = C().nearest(state.enemies, aim(state).x, aim(state).y);
+        var spot = C().nearest(state.enemies, at.x, at.y);
         bolt(state, u, ang, {
           homing: !!spot,
           homeId: spot ? spot.id : 0,
@@ -6994,13 +7035,13 @@
           bolt(state, u, ang + 0.08, { ox: -ox, oy: -oy, pairId: pair2 });
         }
       } else if (kind === "engenheiro") {
-        throwArc(state, u, aim(state), { kind: "mine", land: "mine", dmg: u.def.dmg });
+        throwArc(state, u, at, { kind: "mine", land: "mine", dmg: u.def.dmg });
       } else if (kind === "canhoneiro") {
-        throwArc(state, u, aim(state), { kind: "grenade", land: "cluster", boomR: 40, r: 10, color: "#141414", cluster: true });
+        throwArc(state, u, at, { kind: "grenade", land: "cluster", boomR: 40, r: 10, color: "#141414", cluster: true });
       } else if (kind === "medico") {
-        throwArc(state, u, aim(state), { kind: "healshot", land: "puddle", dmg: Math.round(u.def.dmg * C().dmgMul(state)) });
+        throwArc(state, u, at, { kind: "healshot", land: "puddle", dmg: Math.round(u.def.dmg * C().dmgMul(state)) });
       } else if (kind === "lanca_chamas" || kind === "inferno") {
-        C().flameAt(state, u, aim(state));
+        C().flameAt(state, u, at);
       } else if (kind === "fora_da_lei") {
         var pellets = 10;
         var spread = 0.2;
@@ -7162,7 +7203,7 @@
       var cmd = lead(state, "comandante");
       if (cmd && cmd.cooldown <= 0 && firing) {
         cmd.cooldown = 1 / (cmd.def.fire * C().fireMul(state));
-        bolt(state, cmd, mouseAng(state, cmd), { r: 3, dmgMul: 0.85 });
+        bolt(state, cmd, fireAng(state, cmd), { r: 3, dmgMul: 0.85 });
         sfx = true;
       }
     }
@@ -7323,7 +7364,7 @@
         continue;
       }
       if (p.boomOnCursor && p.team === "player") {
-        var apc = aim(state);
+        var apc = firePoint(state);
         if (hypot(p.x - apc.x, p.y - apc.y) < 22) {
           C().explode(state, p.x, p.y, p.boomR || 80, p.dmg, p.team);
           state.projectiles.splice(i, 1);

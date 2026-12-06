@@ -1988,7 +1988,7 @@
     }
     if (state.paused) return;
     if (state.defeat) return;
-    if (state.stageOutro || (G.invasion && G.invasion.cinematic(state))) return;
+    if (state.stageOutro || state.stageIntro || (G.invasion && G.invasion.cinematic(state))) return;
     if (state.timeLock) return;
     if (ev.button === 2) return;
     ev.preventDefault();
@@ -2021,7 +2021,7 @@
       updateInspect();
       return;
     }
-    if (!state.pointer.down || state.mode !== "play" || state.paused || state.stageOutro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock) return;
+    if (!state.pointer.down || state.mode !== "play" || state.paused || state.stageOutro || state.stageIntro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock) return;
     if (state.arklanGullet) {
       var gul = state.arklanGullet;
       if (gul.phase !== "scroll" && gul.phase !== "heart" && gul.phase !== "valve") return;
@@ -2544,7 +2544,21 @@
     if (state.timeLock && state.timeLock.phase !== "slow") return;
     if (!state.pointer.live || state.pointer.x == null) return;
     var p = G.combat.aimPoint(state);
+    var fire = G.combat.fireAimPoint ? G.combat.fireAimPoint(state) : p;
     var snap = G.combat.aimTarget(state);
+    var autoOn = G.save && G.save.opt && G.save.opt("autoAim");
+    var fireLock = autoOn && fire && (Math.abs(fire.x - p.x) > 4 || Math.abs(fire.y - p.y) > 4);
+    if (fireLock) {
+      ctx.save();
+      ctx.globalAlpha = 0.4;
+      ctx.translate(fire.x, fire.y);
+      ctx.strokeStyle = "#ff8a8a";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.strokeStyle = snap ? "#ff6b6b" : state.pointer.fireHold ? "#ffb45a" : "#7ec8ff";
@@ -3175,12 +3189,26 @@
         ctx.fillRect(0, 0, state.W, state.H);
       }
     }
+    if (G.drawStageLetterbox) G.drawStageLetterbox(ctx, state);
     if (state.stageOutro && state.stageOutro.phase === "fade") {
       var fo = Math.max(0, Math.min(1, state.stageOutro.t / (state.stageOutro.fadeMax || 1.2)));
       fo = fo * fo * (3 - 2 * fo);
-      ctx.fillStyle = "rgba(6, 8, 16, " + fo + ")";
+      ctx.fillStyle = "rgba(6, 8, 16, " + (fo * 0.55) + ")";
       ctx.fillRect(0, 0, state.W, state.H);
-      hud.style.opacity = String(Math.max(0, 1 - fo));
+    }
+    var transBusy = G.stageTransitionBusy && G.stageTransitionBusy(state);
+    if (transBusy) {
+      var hide = 1;
+      if (state.stageOutro) {
+        if (state.stageOutro.phase === "march") hide = Math.max(0.2, state.stageOutro.bar || 0);
+        else if (state.stageOutro.phase === "fade") hide = 1;
+        else hide = 0;
+      } else if (state.stageIntro) {
+        hide = Math.max(0.15, state.stageIntro.bar || 0);
+      }
+      hud.style.opacity = String(Math.max(0, 1 - hide));
+    } else if (hud.style.opacity === "0" || Number(hud.style.opacity) < 1) {
+      hud.style.opacity = "";
     }
   }
 
@@ -3594,7 +3622,7 @@
     state.pointer.sx = p.sx;
     state.pointer.sy = p.sy;
     if (state.mode === "play") state.pointer.live = true;
-    if (state.userPaused || state.paused || state.stageOutro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock || state.pendingMerge || state.archiveMenu) return;
+    if (state.userPaused || state.paused || state.stageOutro || state.stageIntro || (G.invasion && G.invasion.cinematic(state)) || state.timeLock || state.pendingMerge || state.archiveMenu) return;
     G.audio.ensure();
     if (G.tactics) G.tactics.onAltDown(state);
   }

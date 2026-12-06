@@ -11,6 +11,7 @@
       name: "Campo aberto",
       theme: "field",
       bg: "img/cenarios/bg-01-campo.png",
+      letter: "img/lettering/letter-01-campo.jpg",
       waves: [
         [{ type: "infantaria", n: 3 }],
         [{ type: "infantaria", n: 4 }, { type: "corredor", n: 2 }],
@@ -22,6 +23,7 @@
       name: "Linha de frente",
       theme: "field",
       bg: "img/cenarios/bg-02-linha.png",
+      letter: "img/lettering/letter-02-linha.jpg",
       waves: [
         [{ type: "infantaria", n: 5 }, { type: "atirador", n: 1 }],
         [{ type: "corredor", n: 5 }, { type: "escudeiro", n: 1 }, { type: "medico", n: 1 }],
@@ -33,6 +35,7 @@
       name: "Ruínas da cidade",
       theme: "city",
       bg: "img/cenarios/bg-03-ruinas.png",
+      letter: "img/lettering/letter-03-ruinas.jpg",
       waves: [
         [{ type: "infantaria", n: 5 }, { type: "escudeiro", n: 1 }, { type: "sombra", n: 2 }],
         [{ type: "atirador", n: 3 }, { type: "corredor", n: 4 }, { type: "fragmento", n: 2 }],
@@ -45,6 +48,7 @@
       name: "Avenida sitiada",
       theme: "city",
       bg: "img/cenarios/bg-04-avenida.png",
+      letter: "img/lettering/letter-04-avenida.jpg",
       waves: [
         [{ type: "drone", n: 4 }, { type: "kamikaze", n: 3 }, { type: "sombra", n: 2 }],
         [{ type: "escudeiro", n: 3 }, { type: "medico", n: 1 }, { type: "artilharia", n: 1 }],
@@ -56,6 +60,7 @@
       name: "Deserto",
       theme: "desert",
       bg: "img/cenarios/bg-05-deserto.png",
+      letter: "img/lettering/letter-05-deserto.jpg",
       waves: [
         [{ type: "corredor", n: 7 }, { type: "criomante", n: 2 }],
         [{ type: "tanque", n: 1 }, { type: "ninho", n: 1 }, { type: "drone", n: 3 }],
@@ -68,6 +73,7 @@
       name: "Dunas escaldantes",
       theme: "desert",
       bg: "img/cenarios/bg-06-dunas.png",
+      letter: "img/lettering/letter-06-dunas.jpg",
       waves: [
         [{ type: "drone", n: 5 }, { type: "sombra", n: 3 }, { type: "criomante", n: 2 }],
         [{ type: "tanque", n: 2 }, { type: "artilharia", n: 2 }, { type: "parasita", n: 3 }],
@@ -79,6 +85,7 @@
       name: "Base noturna",
       theme: "night",
       bg: "img/cenarios/bg-07-base.png",
+      letter: "img/lettering/letter-07-base.jpg",
       waves: [
         [{ type: "sombra", n: 5 }, { type: "sniper", n: 2 }],
         [{ type: "ninho", n: 1 }, { type: "parasita", n: 4 }, { type: "criomante", n: 2 }],
@@ -91,6 +98,7 @@
       name: "Núcleo inimigo",
       theme: "night",
       bg: "img/cenarios/bg-08-nucleo.png",
+      letter: "img/lettering/letter-08-nucleo.jpg",
       waves: [
         [{ type: "escudeiro", n: 3 }, { type: "sniper", n: 2 }, { type: "artilharia", n: 2 }, { type: "medico", n: 1 }],
         [{ type: "ninho", n: 2 }, { type: "tanque", n: 1 }, { type: "kamikaze", n: 5 }, { type: "parasita", n: 3 }],
@@ -154,6 +162,136 @@
     return { trash: trash, boss: boss };
   }
 
+  function preferReducedMotion() {
+    try {
+      return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  G.stageBossType = function (stage) {
+    var split = splitStageWaves(stage);
+    for (var i = 0; i < split.boss.length; i++) {
+      var pack = split.boss[i];
+      if (pack && String(pack.type || "").indexOf("chefe") === 0) return pack.type;
+    }
+    return "";
+  };
+
+  G.stageBossDef = function (stage) {
+    var type = G.stageBossType(stage);
+    return type && G.ENEMY_DEFS ? G.ENEMY_DEFS[type] || null : null;
+  };
+
+  G.stageMotif = function (stage) {
+    var def = G.stageBossDef(stage);
+    return {
+      kind: (def && def.kind) || "default",
+      accent: (def && def.color) || "#ffd24a",
+      theme: (stage && stage.theme) || "field",
+      name: (stage && stage.name) || "—"
+    };
+  };
+
+  G.stageTransitionBusy = function (state) {
+    if (!state) return false;
+    if (state.stageIntro) return true;
+    if (state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "fade")) return true;
+    return false;
+  };
+
+  function placeSquadAt(state, x, y) {
+    state.squad.x = x;
+    state.squad.y = y;
+    state.squad.lx = x;
+    state.squad.ly = y;
+    for (var i = 0; i < state.units.length; i++) {
+      if (state.units[i].hp <= 0) continue;
+      state.units[i].x = x;
+      state.units[i].y = y;
+      state.units[i].held = false;
+    }
+  }
+
+  function beginStageIntro(state) {
+    var field = G.playfield(state);
+    var cx = (field.x0 + field.x1) / 2;
+    var cy = (field.y0 + field.y1) / 2;
+    if (preferReducedMotion()) {
+      placeSquadAt(state, cx, cy);
+      state.stageIntro = null;
+      return false;
+    }
+    var fromY = field.y1 + 120;
+    placeSquadAt(state, cx, fromY);
+    state.stageIntro = {
+      t: 0,
+      phase: "hold",
+      holdMax: 1.05,
+      enterMax: 1.2,
+      cx: cx,
+      cy: cy,
+      fromY: fromY,
+      stageIndex: state.stageIndex | 0,
+      bar: 1,
+      cardA: 0
+    };
+    state.banner = null;
+    return true;
+  }
+
+  function finishStageIntro(state) {
+    if (!state.stageIntro) return;
+    placeSquadAt(state, state.stageIntro.cx, state.stageIntro.cy);
+    state.stageIntro = null;
+    if (state._pendingStageWave) {
+      state._pendingStageWave = false;
+      var customBoss = state.debugFight && state.debugOpts && state.debugOpts.bossType;
+      if (customBoss) {
+        state.spawnQueue = [];
+        queueSpawn(state, customBoss);
+        state.spawnTimer = 0.15;
+        G.audio.wave();
+      } else {
+        queueWave(state);
+      }
+    }
+  }
+
+  function tickStageIntro(state, dt) {
+    var intro = state.stageIntro;
+    if (!intro) return;
+    intro.t += dt;
+    if (intro.phase === "hold") {
+      intro.bar = 1;
+      intro.cardA = Math.min(1, intro.t / 0.25);
+      if (intro.t >= (intro.holdMax || 1.05)) {
+        intro.phase = "enter";
+        intro.t = 0;
+      }
+      return;
+    }
+    if (intro.phase === "enter") {
+      var k = Math.min(1, intro.t / Math.max(0.05, intro.enterMax || 1.2));
+      var ease = k * k * (3 - 2 * k);
+      state.squad.x = intro.cx;
+      state.squad.y = intro.fromY + (intro.cy - intro.fromY) * ease;
+      state.squad.lx = state.squad.x;
+      state.squad.ly = state.squad.y;
+      for (var i = 0; i < state.units.length; i++) {
+        var u = state.units[i];
+        if (u.hp <= 0) continue;
+        u.x += (state.squad.x - u.x) * Math.min(1, dt * 12);
+        u.y += (state.squad.y - u.y) * Math.min(1, dt * 12);
+        u.rot = -Math.PI / 2;
+      }
+      intro.cardA = Math.max(0, 1 - Math.max(0, k - 0.2) / 0.4);
+      intro.bar = Math.max(0, 1 - Math.max(0, k - 0.35) / 0.55);
+      if (k >= 1 || intro.t >= (intro.enterMax || 1.2) + 0.35) finishStageIntro(state);
+    }
+  }
+
   function rollStageWaves(stage) {
     var split = splitStageWaves(stage);
     var bag = split.trash.length ? split.trash : [[{ type: "infantaria", n: 4 }]];
@@ -204,6 +342,7 @@
   }
 
   G.stageBgs = {};
+  G.stageLetters = {};
 
   G.preloadStageBgs = function () {
     for (var i = 0; i < G.STAGES.length; i++) {
@@ -219,6 +358,13 @@
       if (!G.loadImg) himg.src = hiveBg;
       G.stageBgs[hiveBg] = himg;
     }
+    for (var li = 0; li < G.STAGES.length; li++) {
+      var lsrc = G.STAGES[li].letter;
+      if (!lsrc || G.stageLetters[lsrc]) continue;
+      var limg = (G.loadImg ? G.loadImg([lsrc]) : new Image());
+      if (!G.loadImg) limg.src = lsrc;
+      G.stageLetters[lsrc] = limg;
+    }
   };
 
   G.stageBg = function (stage) {
@@ -226,6 +372,13 @@
     var img = G.stageBgs[stage.bg];
     if (img && img.complete && img.naturalWidth) return img;
     return img || null;
+  };
+
+  G.stageLetterImg = function (stage) {
+    if (!stage || !stage.letter) return null;
+    var img = G.stageLetters[stage.letter];
+    if (img && img.complete && img.naturalWidth) return img;
+    return null;
   };
 
   G.game = {
@@ -380,6 +533,8 @@
       state.waitingClear = false;
       state.clearTimer = 0;
       state.stageOutro = null;
+      state.stageIntro = null;
+      state._pendingStageWave = false;
       state.bossCutscene = null;
       state.hiveRealm = false;
       state.hivePrisms = [];
@@ -396,10 +551,6 @@
       state.bumperRegenT = 0;
       state.booms = [];
       var field = G.playfield(state);
-      state.squad.x = (field.x0 + field.x1) / 2;
-      state.squad.y = (field.y0 + field.y1) / 2;
-      state.squad.lx = state.squad.x;
-      state.squad.ly = state.squad.y;
       state.zones = [];
       state.firewaves = [];
       state.sandwaves = [];
@@ -427,21 +578,12 @@
       state.cmdStrikes = [];
       state.supportCalls = [];
       state.keys = state.keys || {};
-      for (var r = 0; r < state.units.length; r++) {
-        if (state.units[r].hp <= 0) continue;
-        state.units[r].x = state.squad.x;
-        state.units[r].y = state.squad.y;
-        state.units[r].held = false;
-      }
       state.theme = G.THEMES[stage.theme];
       state.bgImg = G.stageBg(stage);
       state.camZoom = 1;
       state.camZoomTo = 1;
       var customBoss = state.debugFight && state.debugOpts && state.debugOpts.bossType;
-      var bannerName = customBoss && G.ENEMY_DEFS[customBoss]
-        ? G.ENEMY_DEFS[customBoss].name
-        : stage.name;
-      state.banner = { text: bannerName, t: 1.8 };
+      state.banner = null;
       for (var h = 0; h < state.units.length; h++) {
         var u = state.units[h];
         u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * 0.22));
@@ -464,13 +606,20 @@
         state.units[rs].hpFiftyUsed = false;
         state.units[rs].raidCheatUsed = false;
       }
-      if (customBoss) {
-        state.spawnQueue = [];
-        queueSpawn(state, customBoss);
-        state.spawnTimer = 0.15;
-        G.audio.wave();
-      } else {
-        queueWave(state);
+      state._pendingStageWave = true;
+      if (!beginStageIntro(state)) {
+        state._pendingStageWave = false;
+        if (customBoss) {
+          placeSquadAt(state, (field.x0 + field.x1) / 2, (field.y0 + field.y1) / 2);
+          state.spawnQueue = [];
+          queueSpawn(state, customBoss);
+          state.spawnTimer = 0.15;
+          G.audio.wave();
+          if (G.ENEMY_DEFS[customBoss]) state.banner = { text: G.ENEMY_DEFS[customBoss].name, t: 1.8 };
+        } else {
+          placeSquadAt(state, (field.x0 + field.x1) / 2, (field.y0 + field.y1) / 2);
+          queueWave(state);
+        }
       }
     },
 
@@ -480,11 +629,19 @@
         var rate = state.defeat ? 1.05 : (state.bossCutscene ? 2.4 : 1.6);
         z += (state.camZoomTo - z) * Math.min(1, dt * rate);
         state.camZoom = z;
-        if (!state.defeat && !state.bossCutscene && !(state.stageOutro && state.stageOutro.phase === "march")) G.clampPlay(state.squad, state);
+        if (
+          !state.defeat &&
+          !state.bossCutscene &&
+          !(state.stageOutro && state.stageOutro.phase === "march") &&
+          !(state.stageIntro && state.stageIntro.phase === "enter")
+        ) {
+          G.clampPlay(state.squad, state);
+        }
       } else if (state.camZoomTo) {
         state.camZoom = state.camZoomTo;
       }
-      if (!state.defeat && !state.bossCutscene && state.spawnQueue.length) {
+      if (state.stageIntro) tickStageIntro(state, dt);
+      if (!state.defeat && !state.bossCutscene && !state.stageIntro && state.spawnQueue.length) {
         var res = G.resolutionInfo(state);
         var nextType = spawnTypeOf(state.spawnQueue[0]);
         var nextBoss = nextType.indexOf("chefe") === 0;
@@ -512,7 +669,17 @@
       if (!state.defeat) G.audio.sync(state, dt);
       if (state.defeat) return "play";
 
-      if (!state.spawnQueue.length && !state.waitingClear && !state.stageOutro && !state.bossCutscene && !state.glinderDeath && !state.arklanGullet && !state.arklanSpit) {
+      if (
+        !state.spawnQueue.length &&
+        !state.waitingClear &&
+        !state.stageOutro &&
+        !state.stageIntro &&
+        !state._pendingStageWave &&
+        !state.bossCutscene &&
+        !state.glinderDeath &&
+        !state.arklanGullet &&
+        !state.arklanSpit
+      ) {
         var hostilesLeft = 0;
         for (var he = 0; he < state.enemies.length; he++) {
           var enLeft = state.enemies[he];
@@ -522,8 +689,8 @@
           else if (enLeft.hp > 0) hostilesLeft++;
         }
         if (hostilesLeft === 0) {
-        state.waitingClear = true;
-        state.clearTimer = 0.7;
+          state.waitingClear = true;
+          state.clearTimer = 0.7;
         }
       }
       if (state.waitingClear) {
@@ -575,27 +742,48 @@
           }
         } else if (outro.phase === "wait") {
           if (outro.t >= 0.55) {
-            outro.phase = "fade";
-            outro.t = 0;
-            outro.fadeMax = 1.2;
-          }
-        } else if (outro.phase === "fade") {
-          if (outro.t >= (outro.fadeMax || 1.2)) {
-            state.stageOutro = null;
-            state.vacuumLoot = false;
-            return "stageClear";
+            var fieldOut = G.playfield(state);
+            if (preferReducedMotion()) {
+              outro.phase = "fade";
+              outro.t = 0;
+              outro.fadeMax = 0.55;
+            } else {
+              outro.phase = "march";
+              outro.t = 0;
+              outro.step = 520;
+              outro.exitY = fieldOut.y0 - 110;
+              outro.bar = 0;
+              outro.cardA = 0;
+            }
           }
         } else if (outro.phase === "march") {
-          var step = (outro.step || 460) * dt;
+          var step = (outro.step || 520) * dt;
           state.squad.y -= step;
-          for (var ui = 0; ui < state.units.length; ui++) state.units[ui].y -= step;
+          state.squad.lx = state.squad.x;
+          state.squad.ly = state.squad.y;
+          for (var ui = 0; ui < state.units.length; ui++) {
+            state.units[ui].y -= step;
+            state.units[ui].rot = -Math.PI / 2;
+          }
           if (state.minions) {
             for (var mi = 0; mi < state.minions.length; mi++) state.minions[mi].y -= step;
           }
           if (state.deploys) {
             for (var di = 0; di < state.deploys.length; di++) state.deploys[di].y -= step;
           }
-          if (state.squad.y <= outro.exitY) {
+          outro.bar = Math.min(1, outro.t / 0.45);
+          outro.cardA = 0;
+          var marchDone = state.squad.y <= outro.exitY || outro.t >= 2.4;
+          if (marchDone) {
+            outro.phase = "fade";
+            outro.t = 0;
+            outro.fadeMax = (state.stageIndex | 0) + 1 >= G.STAGES.length ? 0.7 : 0.45;
+            outro.bar = 1;
+            outro.cardA = 0;
+          }
+        } else if (outro.phase === "fade") {
+          outro.bar = Math.min(1, Math.max(outro.bar || 0, outro.t / Math.max(0.2, (outro.fadeMax || 0.45) * 0.45)));
+          if (outro.t >= (outro.fadeMax || 0.45)) {
             state.stageOutro = null;
             state.vacuumLoot = false;
             return "stageClear";
@@ -614,6 +802,248 @@
       return "play";
     }
   };
+
+  function hexToRgb(hex) {
+    var h = String(hex || "#ffd24a").replace("#", "");
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    var n = parseInt(h, 16);
+    if (!isFinite(n)) return { r: 255, g: 210, b: 74 };
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+
+  function drawBossMotif(ctx, motif, x, y, s, a) {
+    var kind = (motif && motif.kind) || "default";
+    var rgb = hexToRgb(motif && motif.accent);
+    var col = "rgba(" + rgb.r + "," + rgb.g + "," + rgb.b + "," + (a * 0.55) + ")";
+    var soft = "rgba(" + rgb.r + "," + rgb.g + "," + rgb.b + "," + (a * 0.22) + ")";
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = soft;
+    ctx.beginPath();
+    ctx.ellipse(0, 4, s * 0.9, s * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = Math.max(1.2, s * 0.06);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (kind === "boss_invasao") {
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.55, s * 0.15);
+      ctx.quadraticCurveTo(-s * 0.7, -s * 0.35, -s * 0.1, -s * 0.55);
+      ctx.quadraticCurveTo(s * 0.15, -s * 0.2, s * 0.35, s * 0.05);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s * 0.08, -s * 0.05, s * 0.18, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (kind === "boss_burst") {
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.7);
+      ctx.lineTo(s * 0.18, -s * 0.1);
+      ctx.lineTo(s * 0.55, s * 0.05);
+      ctx.lineTo(0, s * 0.35);
+      ctx.lineTo(-s * 0.4, s * 0.1);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, s * 0.05, s * 0.16, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (kind === "boss_vulto") {
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.7, s * 0.1);
+      ctx.quadraticCurveTo(-s * 0.2, -s * 0.55, s * 0.15, -s * 0.1);
+      ctx.quadraticCurveTo(s * 0.55, -s * 0.45, s * 0.75, s * 0.15);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, s * 0.2, s * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (kind === "boss_charge" || kind === "boss_king" || kind === "boss_princess") {
+      for (var hex = 0; hex < 3; hex++) {
+        var hr = s * (0.28 + hex * 0.18);
+        ctx.beginPath();
+        for (var p = 0; p < 6; p++) {
+          var ang = (Math.PI / 3) * p - Math.PI / 6;
+          var px = Math.cos(ang) * hr;
+          var py = Math.sin(ang) * hr;
+          if (p === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    } else if (kind === "boss_worm") {
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.75, s * 0.25);
+      ctx.quadraticCurveTo(-s * 0.2, -s * 0.45, s * 0.15, s * 0.05);
+      ctx.quadraticCurveTo(s * 0.45, s * 0.4, s * 0.75, -s * 0.15);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s * 0.55, -s * 0.05, s * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (kind === "boss_spawn") {
+      ctx.beginPath();
+      ctx.rect(-s * 0.45, -s * 0.25, s * 0.9, s * 0.55);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.55, s * 0.35);
+      ctx.lineTo(-s * 0.35, s * 0.7);
+      ctx.moveTo(s * 0.55, s * 0.35);
+      ctx.lineTo(s * 0.35, s * 0.7);
+      ctx.moveTo(0, s * 0.35);
+      ctx.lineTo(0, s * 0.72);
+      ctx.stroke();
+    } else if (kind === "boss_veil") {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s * 0.55, s * 0.28, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.2, -s * 0.35);
+      ctx.quadraticCurveTo(0, -s * 0.7, s * 0.25, -s * 0.2);
+      ctx.stroke();
+    } else if (kind === "boss_final") {
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.7);
+      ctx.lineTo(0, s * 0.7);
+      ctx.moveTo(-s * 0.7, 0);
+      ctx.lineTo(s * 0.7, 0);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.35, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  G.drawStageLetterbox = function (ctx, state) {
+    if (!state || !ctx) return;
+    var outro = state.stageOutro;
+    var intro = state.stageIntro;
+    var bar = 0;
+    var cardA = 0;
+    var stageIndex = state.stageIndex | 0;
+    var showCard = false;
+    var pulse = state.time || 0;
+    if (outro && (outro.phase === "march" || outro.phase === "fade")) {
+      bar = Math.max(0, Math.min(1, outro.bar || 0));
+    } else if (intro) {
+      bar = Math.max(0, Math.min(1, intro.bar || 0));
+      cardA = Math.max(0, Math.min(1, intro.cardA || 0));
+      stageIndex = intro.stageIndex != null ? intro.stageIndex : stageIndex;
+      showCard = cardA > 0.02;
+    } else {
+      return;
+    }
+    var W = state.W || 0;
+    var H = state.H || 0;
+    if (W < 8 || H < 8) return;
+    var band = Math.round(H * (0.11 + bar * 0.07));
+    var topH = band * bar;
+    var botH = band * bar;
+    if (bar > 0.01) {
+      ctx.save();
+      var topGrad = ctx.createLinearGradient(0, 0, 0, topH + 18);
+      topGrad.addColorStop(0, "rgba(3, 5, 10, " + (0.97 * bar) + ")");
+      topGrad.addColorStop(0.72, "rgba(6, 8, 14, " + (0.88 * bar) + ")");
+      topGrad.addColorStop(1, "rgba(6, 8, 14, 0)");
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(0, 0, W, topH + 18);
+      var botGrad = ctx.createLinearGradient(0, H - botH - 18, 0, H);
+      botGrad.addColorStop(0, "rgba(6, 8, 14, 0)");
+      botGrad.addColorStop(0.28, "rgba(6, 8, 14, " + (0.88 * bar) + ")");
+      botGrad.addColorStop(1, "rgba(3, 5, 10, " + (0.97 * bar) + ")");
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(0, H - botH - 18, W, botH + 20);
+      ctx.restore();
+    }
+    if (!showCard || cardA < 0.02) return;
+    var stage = G.STAGES[stageIndex] || { name: "—" };
+    var letterImg = G.stageLetterImg(stage);
+    var bx = W * 0.5;
+    var by = H * 0.5;
+    var breathe = 1 + Math.sin(pulse * 2.2) * 0.01;
+    if (letterImg) {
+      var maxW = Math.min(W * 0.86, 920);
+      var maxH = Math.min(H * 0.52, 420);
+      var iw = letterImg.naturalWidth || letterImg.width || 16;
+      var ih = letterImg.naturalHeight || letterImg.height || 9;
+      var scale = Math.min(maxW / iw, maxH / ih);
+      var dw = iw * scale;
+      var dh = ih * scale;
+      ctx.save();
+      ctx.globalAlpha = cardA;
+      ctx.translate(bx, by);
+      ctx.scale(breathe, breathe);
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+      ctx.shadowBlur = 28;
+      roundRectPath(ctx, -dw / 2, -dh / 2, dw, dh, 12);
+      ctx.fillStyle = "#05070c";
+      ctx.fill();
+      ctx.restore();
+      ctx.save();
+      roundRectPath(ctx, -dw / 2, -dh / 2, dw, dh, 12);
+      ctx.clip();
+      ctx.drawImage(letterImg, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+      var motif = G.stageMotif(stage);
+      var rgb = hexToRgb(motif.accent);
+      ctx.strokeStyle = "rgba(" + rgb.r + "," + rgb.g + "," + rgb.b + ",0.45)";
+      ctx.lineWidth = 1.6;
+      roundRectPath(ctx, -dw / 2, -dh / 2, dw, dh, 12);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    var motifFb = G.stageMotif(stage);
+    var rgbFb = hexToRgb(motifFb.accent);
+    var boss = G.stageBossDef(stage);
+    var bw = Math.min(460, W * 0.74);
+    var bh = Math.min(168, H * 0.26);
+    ctx.save();
+    ctx.globalAlpha = cardA;
+    ctx.translate(bx, by);
+    ctx.scale(breathe, breathe);
+    ctx.fillStyle = "rgba(7, 9, 14, 0.9)";
+    ctx.strokeStyle = "rgba(" + rgbFb.r + "," + rgbFb.g + "," + rgbFb.b + ",0.62)";
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, -bw / 2, -bh / 2, bw, bh, 10);
+    ctx.fill();
+    ctx.stroke();
+    drawBossMotif(ctx, motifFb, bw * 0.3, 6, Math.min(58, bh * 0.4), cardA);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(" + rgbFb.r + "," + rgbFb.g + "," + rgbFb.b + ",0.95)";
+    ctx.font = "bold 12px Segoe UI, sans-serif";
+    ctx.fillText("FASE " + (stageIndex + 1), -bw / 2 + 24, -bh * 0.28);
+    ctx.fillStyle = "#f4f0e6";
+    ctx.font = "bold 28px Segoe UI, sans-serif";
+    ctx.fillText(stage.name || "—", -bw / 2 + 24, bh * 0.02);
+    if (boss && boss.name) {
+      ctx.fillStyle = "rgba(220, 214, 198, 0.72)";
+      ctx.font = "12px Segoe UI, sans-serif";
+      ctx.fillText(boss.name, -bw / 2 + 24, bh * 0.28);
+    }
+    ctx.restore();
+  };
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    var rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
 
   G.preloadStageBgs();
   G.preloadPortraits();
