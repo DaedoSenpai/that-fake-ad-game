@@ -341,8 +341,7 @@
     if (fromPlayer && unit.stolen) return;
     var trueDmg = opts && opts.trueDmg;
     if (unit.team === "player") {
-      if (unit.kind === "fantasma") {
-        unit.flash = 0.06;
+      if (unit.kind === "fantasma" && G.tactics && G.tactics.tryVulto && G.tactics.tryVulto(state, unit)) {
         return;
       }
       if (G.tactics && G.tactics.tryBastion && G.tactics.tryBastion(state, unit)) return;
@@ -8474,8 +8473,21 @@
   var DASH_SLIDE = 0.22;
   var AIM_SNAP = 64;
 
+  function skillAimBusy(state) {
+    if (!state) return false;
+    if (state.pointer && state.pointer.altHold) return true;
+    if (state.forceMenu || state.guerrillaMenu || state.turretMenu) return true;
+    if (state.bombLine || state.mineDraw || state.gunBombs) return true;
+    if (state.supportAim) return true;
+    return false;
+  }
+
   function aimPoint(state) {
-    if (G.save && G.save.opt && G.save.opt("autoAim") && state && state.mode === "play" && !state.paused && !state.defeat) {
+    if (
+      G.save && G.save.opt && G.save.opt("autoAim") &&
+      state && state.mode === "play" && !state.paused && !state.defeat &&
+      !skillAimBusy(state)
+    ) {
       if (!(state.timeLock && state.timeLock.phase !== "slow") && !(G.invasion && G.invasion.cinematic(state)) && !state.arklanGullet) {
         var lock = nearestEdge(state.enemies, state.squad.x, state.squad.y);
         if (lock) return { x: lock.x, y: lock.y };
@@ -8504,12 +8516,15 @@
     }
     var aimOn = G.save && G.save.opt && G.save.opt("autoAim");
     var skillOn = G.save && G.save.opt && G.save.opt("autoSkill");
+    var radialBusy = skillAimBusy(state);
     if (aimOn) {
       var t = nearestEdge(state.enemies, state.squad.x, state.squad.y);
       if (t) {
-        state.pointer.x = t.x;
-        state.pointer.y = t.y;
-        state.pointer.live = true;
+        if (!radialBusy) {
+          state.pointer.x = t.x;
+          state.pointer.y = t.y;
+          state.pointer.live = true;
+        }
         if (!state.pointer.altHold) {
           state.pointer.fireHold = true;
           state.pointer.autoFire = true;
@@ -8524,7 +8539,7 @@
       state.pointer.fireHold = false;
       state.pointer.autoFire = false;
     }
-    if (skillOn && G.tactics && G.tactics.autoCast) {
+    if (skillOn && !radialBusy && G.tactics && G.tactics.autoCast) {
       state._autoSkillT = (state._autoSkillT || 0) - dt;
       if (state._autoSkillT <= 0) {
         G.tactics.autoCast(state);
@@ -8670,16 +8685,26 @@
     var hy = host ? host.y : state.squad.y;
     var hs = host && host.def ? host.def.size : 14;
     state.particles.push({
-      x: hx,
-      y: hy,
-      vx: -dir.x * 22,
-      vy: -dir.y * 22,
-      life: 0.24,
-      max: 0.24,
-      size: Math.max(5.5, hs * 0.72),
-      color: (host && host.def && host.def.color) || "#7ec8ff",
+      x: hx - dir.x * 6,
+      y: hy - dir.y * 6,
+      vx: -dir.x * 38,
+      vy: -dir.y * 38,
+      life: 0.32,
+      max: 0.32,
+      size: Math.max(6.5, hs * 0.82),
+      color: (host && host.def && host.def.color) || "#9ad8ff",
       streak: true,
       ang: ang
+    });
+    state.particles.push({
+      x: hx + (Math.random() - 0.5) * 10,
+      y: hy + (Math.random() - 0.5) * 8,
+      vx: -dir.x * 18 + (Math.random() - 0.5) * 20,
+      vy: -dir.y * 18 + (Math.random() - 0.5) * 20,
+      life: 0.2,
+      max: 0.2,
+      size: 2.4 + Math.random() * 2,
+      color: "rgba(220, 245, 255, 0.85)"
     });
   }
 
@@ -8866,6 +8891,12 @@
       }
       if ((u.bloodRiftT || 0) > 0) u.bloodRiftT = Math.max(0, u.bloodRiftT - dt);
       if (u.activeFlash > 0) u.activeFlash -= dt;
+      if (u.muzzleFlash > 0) u.muzzleFlash = Math.max(0, u.muzzleFlash - dt);
+      if (u.suppressFx > 0) u.suppressFx = Math.max(0, u.suppressFx - dt);
+      if (u.focusFx > 0) u.focusFx = Math.max(0, u.focusFx - dt);
+      if (u.stormFx > 0) u.stormFx = Math.max(0, u.stormFx - dt);
+      if (u.doubleFx > 0) u.doubleFx = Math.max(0, u.doubleFx - dt);
+      if ((u.hauntFx || 0) > 0) u.hauntFx = Math.max(0, u.hauntFx - dt);
       if (u.throwT > 0) u.throwT -= dt;
       if (u.veilFogT > 0) u.veilFogT -= dt;
       if (u.exposedT > 0) u.exposedT -= dt;
@@ -9857,11 +9888,14 @@
           }
         }
       }
+      var step = Math.sqrt(p.vx * p.vx + p.vy * p.vy) * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      p.traveled = (p.traveled || 0) + step;
       p.life -= dt;
       var b = G.playfield(state);
-      if (p.life <= 0 || p.x < b.x0 - 36 || p.y < b.y0 - 36 || p.x > b.x1 + 36 || p.y > b.y1 + 36) {
+      var outOfRange = p.lifeDist > 0 && p.traveled >= p.lifeDist;
+      if (p.life <= 0 || outOfRange || p.x < b.x0 - 36 || p.y < b.y0 - 36 || p.x > b.x1 + 36 || p.y > b.y1 + 36) {
         if (p.kind === "missile") {
           if (p.team === "player") missileExplode(state, p.x, p.y, p.boomR || 72, p.dmg, p.team);
           else explode(state, p.x, p.y, p.boomR || 72, p.dmg, p.team);
@@ -9938,16 +9972,20 @@
         if (p.team === "player") br += boomAdd(state);
         if (p.kind === "missile" && p.team === "player") missileExplode(state, p.x, p.y, br, p.dmg, p.team);
         else explode(state, p.x, p.y, br, p.dmg, p.team);
+        if (p.popCluster && G.tactics && G.tactics.spawnCluster) G.tactics.spawnCluster(state, p.x, p.y, p.clusterDmg || p.dmg, 1);
+        state.projectiles.splice(i, 1);
+        continue;
       }
-      else if (p.team === "enemy" && ((p.boomR || 0) > 0 || p.kind === "ember")) {
+      if (p.team === "enemy" && ((p.boomR || 0) > 0 || p.kind === "ember")) {
         var boomR = p.boomR || 42;
         explode(state, p.x, p.y, boomR, p.dmg, "enemy", "#ff6a18");
         burnSquadArea(state, p.x, p.y, boomR + 10, Math.max(6, p.dmg * 0.32));
-      } else {
-        hurt(state, hit, p.dmg, p.x, p.y, p.team === "player");
-        if (p.kind === "ice") hit.slowT = Math.max(hit.slowT, 1.4);
-        if ((p.kind === "flame" || p.burn) && hit.team === "player") burnUnit(hit, 5, Math.max(6, p.dmg * 0.32));
+        state.projectiles.splice(i, 1);
+        continue;
       }
+      hurt(state, hit, p.dmg, p.x, p.y, p.team === "player");
+      if (p.kind === "ice") hit.slowT = Math.max(hit.slowT, 1.4);
+      if ((p.kind === "flame" || p.burn) && hit.team === "player") burnUnit(hit, 5, Math.max(6, p.dmg * 0.32));
       p.hitIds[hit.id] = 1;
       p.hitsLeft--;
       if (p.pierceGrow && p.team === "player") p.dmg = Math.round(p.dmg * p.pierceGrow);
@@ -10011,7 +10049,9 @@
           continue;
         }
       }
-      if (p.hitsLeft <= 0) state.projectiles.splice(i, 1);
+      if (p.hitsLeft <= 0 || !p.pierce) {
+        state.projectiles.splice(i, 1);
+      }
     }
   }
 
@@ -10038,6 +10078,7 @@
       }
       if (m.arm > 0) continue;
       if (m.chase) {
+        m.chasePhase = (m.chasePhase || 0) + dt * 10;
         var chaseTgt = nearest(state.enemies, m.x, m.y);
         if (chaseTgt) {
           var ca = Math.atan2(chaseTgt.y - m.y, chaseTgt.x - m.x);
@@ -10370,6 +10411,9 @@
     if (!handled) {
       if (id === "mark") {
         u.marked = 4 * sm;
+        state.floaters.push(G.createFloater(u.x, u.y - 18, "tiro marcado", "#ffe08a"));
+        G.burst(state, u.x, u.y, "#ffe08a", 14, 100);
+        G.burst(state, u.x, u.y, "#fff8d0", 8, 50);
       } else if (id === "napalm") {
         var hold = u.def.range;
         var rMul = u.kind === "lanca_chamas" ? 2 * sm : 1.85 * sm;
@@ -10421,7 +10465,12 @@
           C().hurt(state, picks[fi], Math.round(host.def.dmg * dmgMul(state) * sm), host.x, host.y, true);
         }
       } else if (id === "doubletap") {
-        for (var dtap = 0; dtap < pack.length; dtap++) pack[dtap].doubleShotT = 10 * sm;
+        for (var dtap = 0; dtap < pack.length; dtap++) {
+          pack[dtap].doubleShotT = 10 * sm;
+          pack[dtap].doubleFx = 10 * sm;
+        }
+        G.burst(state, u.x, u.y, "#ffb070", 14, 90);
+        state.floaters.push(G.createFloater(u.x, u.y - 18, "canos quentes", "#ffb070"));
       } else if (id === "supercharge") {
         state.mines = state.mines || [];
         var charged = 0;
@@ -10432,8 +10481,13 @@
           mine.life = Math.max(mine.life || 8, 8);
           charged++;
           G.burst(state, mine.x, mine.y, "#fff3b0", 8, 40);
+          G.burst(state, mine.x, mine.y, "#d4c46a", 5, 28);
         }
         if (!charged) state.floaters.push(G.createFloater(u.x, u.y - 10, "sem minas", "#d4c46a"));
+        else {
+          state.floaters.push(G.createFloater(u.x, u.y - 18, "supercarga", "#d4c46a"));
+          G.burst(state, u.x, u.y, "#fff3b0", 12, 80);
+        }
       }
     }
     G.audio.wave();

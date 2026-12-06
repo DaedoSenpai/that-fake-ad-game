@@ -143,6 +143,7 @@
     if (!state.cmdStrikes) state.cmdStrikes = [];
     if (!state.supportCalls) state.supportCalls = [];
     if (!state.firewaves) state.firewaves = [];
+    if (!state.echoBursts) state.echoBursts = [];
   }
 
   function healSquad(state, amt) {
@@ -441,28 +442,38 @@
   function bolt(state, u, ang, extra) {
     extra = extra || {};
     var dmg = Math.round(u.def.dmg * C().dmgMul(state) * (extra.dmgMul || 1) * speedDmgMul(state, u.kind) * favorMul(state, u));
+    var markedShot = u.marked > 0;
     if (u.marked > 0) {
       dmg = Math.round(dmg * (u.marked <= 1 ? 4 : u.marked));
       u.marked = 0;
     }
     var spd = extra.speed || (u.def.projectile === "cannon" ? 320 : u.def.projectile === "missile" ? 210 : u.def.projectile === "laser" ? 560 : 420);
-    if (u.def && u.def.infiniteRange && extra.lifeDist == null) extra.lifeDist = 5000;
+    if (u.def && u.def.infiniteRange && extra.lifeDist == null) {
+      var pf = G.playfield(state);
+      extra.lifeDist = Math.ceil(hypot(pf.x1 - pf.x0, pf.y1 - pf.y0) + 140);
+    }
     var range = extra.lifeDist || u.def.range || 220;
+    var ox = u.x + (extra.ox || 0);
+    var oy = u.y + (extra.oy || 0);
+    var muzzle = (u.def && u.def.size ? u.def.size : 12) * 0.85;
+    var mx = ox + Math.cos(ang) * muzzle;
+    var my = oy + Math.sin(ang) * muzzle;
+    var hitsLeft = extra.hitsLeft != null ? extra.hitsLeft : (extra.pierce ? 6 : 1);
     var p = G.createProjectile({
-      x: u.x + (extra.ox || 0),
-      y: u.y + (extra.oy || 0),
+      x: mx,
+      y: my,
       vx: Math.cos(ang) * spd,
       vy: Math.sin(ang) * spd,
       dmg: dmg,
       team: "player",
       kind: extra.kind || u.def.projectile || "bullet",
-      life: extra.life || Math.max(0.35, range / spd),
+      life: extra.life || Math.max(0.35, range / spd + 0.15),
       r: extra.r || (u.def.projectile === "cannon" ? 6 : 3),
       pierce: extra.pierce,
       homing: extra.homing,
       homeId: extra.homeId || 0,
       homeCursor: !!extra.homeCursor,
-      hitsLeft: extra.hitsLeft || (extra.pierce ? 6 : 1),
+      hitsLeft: hitsLeft,
       boomR: extra.boomR || 0,
       eraseShots: extra.eraseShots,
       color: extra.color || ""
@@ -470,6 +481,64 @@
     p.ownerKind = u.kind;
     p.fromId = u.id;
     p.launchAng = ang;
+    p.lifeDist = range;
+    p.traveled = 0;
+    p.glowShot = !!(extra.glowShot || markedShot);
+    p.stealthShot = !!extra.stealthShot;
+    p.ricoShot = !!extra.ricoShot;
+    p.hauntBolt = !!extra.hauntBolt;
+    p.echoBurst = !!extra.echoBurst;
+    p.echoDmg = extra.echoBurst ? dmg : 0;
+    p.stickyBomb = !!extra.stickyBomb;
+    p.markedShot = markedShot;
+    if (markedShot) {
+      p.color = p.color || "#ffe08a";
+      p.r = Math.max(p.r || 3, 5.5);
+      p.glowShot = true;
+    }
+    if ((state.suppressT || 0) > 0 && u.kind === "fuzileiro") {
+      p.suppressShot = true;
+      p.color = p.color || "#7ec8ff";
+      p.glowShot = true;
+    }
+    if ((state.mgFocusT || 0) > 0 && u.kind === "metralhador") {
+      p.focusShot = true;
+      p.glowShot = true;
+      p.color = p.color || "#9ec4ff";
+    }
+    if ((u.stormT || 0) > 0) {
+      p.stormShot = true;
+      p.glowShot = true;
+    }
+    u.muzzleFlash = Math.max(u.muzzleFlash || 0, markedShot ? 0.16 : 0.09);
+    u.muzzleAng = ang;
+    if (state.particles) {
+      var flashCol = markedShot ? "#ffe08a" : (p.color || (u.def && u.def.accent) || "#fff4b0");
+      state.particles.push({
+        x: mx,
+        y: my,
+        vx: Math.cos(ang) * 80,
+        vy: Math.sin(ang) * 80,
+        life: 0.08,
+        max: 0.08,
+        size: markedShot ? 5.5 : 3.6,
+        color: flashCol,
+        streak: true,
+        ang: ang
+      });
+      if (markedShot || Math.random() < 0.45) {
+        state.particles.push({
+          x: mx,
+          y: my,
+          vx: Math.cos(ang) * 40 + (Math.random() - 0.5) * 30,
+          vy: Math.sin(ang) * 40 + (Math.random() - 0.5) * 30,
+          life: 0.12,
+          max: 0.12,
+          size: 1.6 + Math.random() * 1.4,
+          color: flashCol
+        });
+      }
+    }
     if (extra.steer != null) p.steer = extra.steer;
     if (extra.turnRate != null) p.turnRate = extra.turnRate;
     if (extra.maxCruise != null) p.maxCruise = extra.maxCruise;
@@ -765,25 +834,49 @@
     });
   }
 
-  function spawnGuerrillaRecruit(state, x, y) {
+  function tickParachutes(state, dt) {
+    for (var i = 0; i < state.units.length; i++) {
+      var u = state.units[i];
+      if (!u || !u.parachute || u.hp <= 0) continue;
+      var drop = u.parachute;
+      drop.t -= dt;
+      var k = Math.max(0, drop.t / Math.max(0.01, drop.max || 1.05));
+      u.leapZ = k * (drop.vehicle ? 188 : 170);
+      if (drop.t <= 0) {
+        u.parachute = null;
+        u.leapZ = 0;
+        G.burst(state, u.x, u.y, "#9ad4ff", 12, 70);
+        G.burst(state, u.x, u.y, "#ffe8c8", 6, 40);
+        state.floaters.push(G.createFloater(u.x, u.y - 16, (u.def && u.def.name ? u.def.name.toLowerCase() : "recruta"), "#9ad4ff"));
+      }
+    }
+  }
+
+  function spawnGuerrillaRecruit(state, x, y, unitKind) {
     var pos = guerrillaClamp(state, x, y);
-    var nu = G.createPlayerUnit(pos.x, pos.y, "recruta", state.run, G.save.data.perm);
+    var kind = unitKind || "recruta";
+    var def = G.UNIT_DEFS[kind];
+    var vehicle = !!(def && (def.role === "truck" || def.role === "minitank" || def.role === "tank" || def.role === "bunker" || def.role === "heli" || def.role === "gunship" || def.role === "drone"));
+    var nu = G.createPlayerUnit(pos.x, pos.y, kind, state.run, G.save.data.perm);
+    nu.parachute = { t: 1.05, max: 1.05, vehicle: vehicle };
+    nu.leapZ = vehicle ? 188 : 170;
     state.units.push(nu);
     if (G.upgrades && G.upgrades.maybeRecruitRefund) G.upgrades.maybeRecruitRefund(state, nu);
-    if (G.codex) G.codex.unlockUnit("recruta");
-    state.floaters.push(G.createFloater(pos.x, pos.y - 16, "recruta", "#9ad4ff"));
-    G.burst(state, pos.x, pos.y, "#9ad4ff", 12, 80);
+    if (G.codex) G.codex.unlockUnit(kind);
+    state.floaters.push(G.createFloater(pos.x, pos.y - 22, "airdrop", "#9ad4ff"));
+    G.burst(state, pos.x, pos.y, "#9ad4ff", 8, 50);
     return true;
   }
 
   function recruitWithArquivo(state) {
     if (!state || !state.run) return false;
     var intel = G.merge.ensureIntel(state.run);
-    if ((intel.arquivo | 0) < 1) return false;
+    var hireCost = G.merge.recruitCost ? G.merge.recruitCost() : 1;
+    if ((intel.arquivo | 0) < hireCost) return false;
     var room = G.soldierCount(state) < G.maxUnits();
     var bench = G.merge.benchRoom && G.merge.benchRoom(state);
     if (!room && !bench) return false;
-    intel.arquivo -= 1;
+    intel.arquivo -= hireCost;
     if (room) {
       var pos = nearCommander(state);
       spawnGuerrillaRecruit(state, pos.x, pos.y);
@@ -1103,7 +1196,10 @@
       double_shotgun: 1,
       bucknade: 1,
       blood_rift: 1,
-      force_pull: 1
+      force_pull: 1,
+      force_menu: 1,
+      guerrilla: 1,
+      deploy: 1
     };
     for (var i = 0; i < list.length && fired < 2; i++) {
       var u = list[i];
@@ -1111,24 +1207,7 @@
       var id = u.def.active.id;
       if (skip[id]) continue;
       var ok = false;
-      if (id === "guerrilla") {
-        var gh = guerrillaHud(state);
-        if ((gh.strike || 0) <= 0) ok = guerrillaFireAt(state, "triangle", p.x, p.y);
-        else if ((gh.crate || 0) <= 0) ok = guerrillaFireAt(state, "square", p.x, p.y);
-      } else if (id === "force_menu") {
-        var mestre = lead(state, "mestre");
-        if (!mestre) continue;
-        var fh = forceHud(state);
-        if ((fh.saber || 0) <= 0) ok = forceFireAt(state, mestre, "saber", p.x, p.y);
-        else if ((fh.push || 0) <= 0) ok = forceFireAt(state, mestre, "push", p.x, p.y);
-        else if ((fh.pull || 0) <= 0) ok = forceFireAt(state, mestre, "pull", p.x, p.y);
-      } else if (id === "deploy") {
-        if ((state.scrap || 0) < 10) continue;
-        state.scrap -= 10;
-        deployTurret(state, "mg", p);
-        putActiveOnCd(state, "deploy");
-        ok = true;
-      } else if (id === "airstrike") {
+      if (id === "airstrike") {
         if (state.bombPending) continue;
         state.bombPending = { x0: p.x, y0: p.y - 36, x1: p.x, y1: p.y + 36, t: 0.28 };
         putActiveOnCd(state, "airstrike");
@@ -1493,10 +1572,15 @@
       wallBounce: perfect ? 3 : 0,
       bounceMul: 3,
       dmgMul: perfect ? 1.35 : 0.7,
-      lifeDist: 700
+      lifeDist: 700,
+      color: perfect ? "#e8ffff" : "#d0f4ff",
+      glowShot: true
     });
     u.cooldown = 0.12;
-    if (perfect) state.floaters.push(G.createFloater(u.x, u.y - 18, "tempo", "#4ec8e8"));
+    if (perfect) {
+      state.floaters.push(G.createFloater(u.x, u.y - 18, "tempo", "#4ec8e8"));
+      G.burst(state, u.x, u.y, "#4ec8e8", 10, 60);
+    }
     G.audio.shoot();
   }
 
@@ -1583,9 +1667,180 @@
     return false;
   }
 
+  function tryVulto(state, unit) {
+    if (!unit || unit.kind !== "fantasma" || unit.hp <= 0) return false;
+    if (Math.random() >= 0.35) return false;
+    state.minions = state.minions || [];
+    state.minions.push({
+      kind: "ghost_decoy",
+      x: unit.x,
+      y: unit.y,
+      hp: 28,
+      maxHp: 28,
+      size: 12,
+      t: 2,
+      lure: true,
+      def: { size: 12 },
+      team: "player"
+    });
+    state.vfx = state.vfx || [];
+    state.vfx.push({ hauntPoof: true, x: unit.x, y: unit.y, r: 28, t: 0.32, max: 0.32, color: "#c8b0ff" });
+    G.burst(state, unit.x, unit.y, "#a090ff", 14, 90);
+    G.burst(state, unit.x, unit.y, "#e8d8ff", 8, 50);
+    unit.flash = 0.12;
+    return true;
+  }
+
+  function spawnEchoBurst(state, x, y, dmg) {
+    state.echoBursts = state.echoBursts || [];
+    state.echoBursts.push({ x: x, y: y, dmg: Math.max(1, Math.round(dmg || 0)), t: 0.4, max: 0.4, r: 36 });
+    state.vfx = state.vfx || [];
+    state.vfx.push({ hauntPoof: true, softEcho: true, x: x, y: y, r: 20, t: 0.4, max: 0.4, color: "#a090ff" });
+  }
+
+  function tickEchoBursts(state, dt) {
+    if (!state.echoBursts || !state.echoBursts.length) return;
+    for (var i = state.echoBursts.length - 1; i >= 0; i--) {
+      var eb = state.echoBursts[i];
+      eb.t -= dt;
+      if (eb.t > 0) continue;
+      for (var j = 0; j < state.enemies.length; j++) {
+        var e = state.enemies[j];
+        if (e.hp <= 0 || e.scenery) continue;
+        if (hypot(e.x - eb.x, e.y - eb.y) > (eb.r || 36) + (e.def.size || 10)) continue;
+        C().hurt(state, e, eb.dmg, eb.x, eb.y, true);
+        knockEnemy(state, e, eb.x, eb.y, 8);
+      }
+      G.burst(state, eb.x, eb.y, "#c8b0ff", 12, 70);
+      G.burst(state, eb.x, eb.y, "#e8d8ff", 6, 40);
+      state.vfx = state.vfx || [];
+      state.vfx.push({ hauntPoof: true, x: eb.x, y: eb.y, r: 40, t: 0.28, max: 0.28, color: "#c8b0ff" });
+      state.echoBursts.splice(i, 1);
+    }
+  }
+
+  function findPossessTarget(state) {
+    var p = aim(state);
+    var best = null;
+    var bestD = 1e9;
+    for (var i = 0; i < state.enemies.length; i++) {
+      var e = state.enemies[i];
+      if (e.hp <= 0 || e.scenery || e.stolen || e.fake) continue;
+      var d = hypot(e.x - p.x, e.y - p.y);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  function possessDrain(state, p, hit) {
+    if (!state.possess || (state.possess.t || 0) <= 0) return;
+    if (!p || p.team !== "player" || !hit || hit.team !== "enemy" || hit.hp <= 0) return;
+    var marked = null;
+    for (var i = 0; i < state.enemies.length; i++) {
+      if (state.enemies[i].id === state.possess.id) {
+        marked = state.enemies[i];
+        break;
+      }
+    }
+    if (!marked || marked.hp <= 0) return;
+    var fan = null;
+    for (var fi = 0; fi < state.units.length; fi++) {
+      var fu = state.units[fi];
+      if (fu.hp > 0 && fu.kind === "fantasma" && !fu.stowed) {
+        if (state.possess.ownerId && fu.id === state.possess.ownerId) {
+          fan = fu;
+          break;
+        }
+        if (!fan) fan = fu;
+      }
+    }
+    var drain = state.possess.dmg || 8;
+    if (fan) drain = Math.round(fan.def.dmg * C().dmgMul(state) * 0.35 * favorMul(state, fan));
+    C().hurt(state, marked, drain, hit.x, hit.y, true);
+    state.vfx = state.vfx || [];
+    state.vfx.push({
+      possessPulse: true,
+      x0: hit.x,
+      y0: hit.y,
+      x1: marked.x,
+      y1: marked.y,
+      t: 0.18,
+      max: 0.18
+    });
+  }
+
+  function tickPossess(state, dt) {
+    if (!state.possess) return;
+    state.possess.t = (state.possess.t || 0) - dt;
+    var marked = null;
+    for (var i = 0; i < state.enemies.length; i++) {
+      if (state.enemies[i].id === state.possess.id) {
+        marked = state.enemies[i];
+        break;
+      }
+    }
+    if (!marked || marked.hp <= 0 || state.possess.t <= 0) {
+      if (marked) marked.possessed = false;
+      state.possess = null;
+    }
+  }
+
+  function applyPossess(state, u) {
+    var tgt = findPossessTarget(state);
+    if (!tgt) {
+      u.activeCd = 0;
+      for (var i = 0; i < state.units.length; i++) {
+        var ou = state.units[i];
+        if (ou.hp > 0 && ou.def.active && (ou.def.active.id === "possess" || ou.def.active.id === "haunt")) {
+          ou.activeCd = 0;
+        }
+      }
+      state.floaters.push(G.createFloater(u.x, u.y - 16, "sem alvo", "#a090ff"));
+      return true;
+    }
+    if (state.possess) {
+      for (var j = 0; j < state.enemies.length; j++) {
+        if (state.enemies[j].id === state.possess.id) state.enemies[j].possessed = false;
+      }
+    }
+    state.possess = {
+      id: tgt.id,
+      t: 4,
+      max: 4,
+      ownerId: u.id,
+      dmg: Math.round(u.def.dmg * C().dmgMul(state) * 0.35 * favorMul(state, u))
+    };
+    tgt.possessed = true;
+    u.hauntFx = Math.max(u.hauntFx || 0, 4);
+    G.burst(state, tgt.x, tgt.y, "#a090ff", 18, 110);
+    G.burst(state, tgt.x, tgt.y, "#e8d8ff", 10, 60);
+    state.vfx = state.vfx || [];
+    state.vfx.push({ hauntPoof: true, x: tgt.x, y: tgt.y, r: 42, t: 0.36, max: 0.36, color: "#a090ff" });
+    return true;
+  }
+
+  function spawnGhostEcho(state, x, y, dmg) {
+    state.minions = state.minions || [];
+    state.minions.push({
+      kind: "ghost_echo",
+      x: x,
+      y: y,
+      hp: 20,
+      maxHp: 20,
+      size: 9,
+      t: 4,
+      dmg: Math.max(6, Math.round(dmg || 8)),
+      hitCd: 0,
+      def: { size: 9 },
+      team: "player"
+    });
+  }
+
   function blockHurt(state, unit, opts) {
     if (unit.team !== "player") return false;
-    if (unit.kind === "fantasma") return true;
     var cover = radioShieldAt(state, unit.x, unit.y);
     if (cover) {
       hitRadioShield(state, cover, unit.x, unit.y);
@@ -2164,6 +2419,22 @@
           if (L.slash) u.scytheSpin = (u.scytheSpin || 0) + dt * (10 + k * 28);
           if (L.saberSpin) u.saberSpin = (u.saberSpin || 0) + dt * (14 + k * 22);
           if (L.saberBasic) u.rot = Math.atan2(L.ty - L.y0, L.tx - L.x0);
+          if (L.spear || L.hold) {
+            L.trailAcc = (L.trailAcc || 0) + dt;
+            if (L.trailAcc > 0.028) {
+              L.trailAcc = 0;
+              state.vfx = state.vfx || [];
+              state.vfx.push({
+                spearTrail: true,
+                x: u.x,
+                y: u.y - (u.leapZ || 0),
+                r: 10,
+                t: 0.22,
+                max: 0.22,
+                color: "#ff9a3a"
+              });
+            }
+          }
           if (L.pierce) {
             if (!L.hit) L.hit = {};
             for (var pi = 0; pi < state.enemies.length; pi++) {
@@ -2596,37 +2867,60 @@
     ctx.translate(x, y);
     ctx.rotate(ang);
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-    ctx.globalCompositeOperation = "lighter";
-    ctx.strokeStyle = "rgba(42,16,24,0.95)";
-    ctx.lineWidth = Math.max(4, reach * 0.018);
     ctx.lineCap = "round";
+    ctx.strokeStyle = "rgba(8, 2, 6, 0.95)";
+    ctx.lineWidth = Math.max(5.5, reach * 0.024);
+    ctx.beginPath();
+    ctx.moveTo(-reach * 0.04, 0);
+    ctx.lineTo(reach * 0.72, 0);
+    ctx.stroke();
+    ctx.strokeStyle = "#1a050c";
+    ctx.lineWidth = Math.max(3.2, reach * 0.014);
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(reach * 0.7, 0);
     ctx.stroke();
-    ctx.strokeStyle = "#c41e3a";
-    ctx.lineWidth = Math.max(2.2, reach * 0.01);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = "rgba(140, 16, 36, 0.7)";
+    ctx.lineWidth = Math.max(1.6, reach * 0.007);
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(reach * 0.68, 0);
+    ctx.moveTo(reach * 0.08, 0);
+    ctx.lineTo(reach * 0.66, 0);
     ctx.stroke();
     ctx.translate(reach * 0.7, 0);
-    ctx.shadowColor = "rgba(196,30,58,0.95)";
-    ctx.shadowBlur = 22;
-    ctx.fillStyle = "#c41e3a";
+    ctx.shadowColor = "rgba(120, 0, 20, 0.95)";
+    ctx.shadowBlur = 28;
+    var blade = ctx.createLinearGradient(0, -reach * 0.08, reach * 0.2, reach * 0.55);
+    blade.addColorStop(0, "#2a0610");
+    blade.addColorStop(0.35, "#8e1230");
+    blade.addColorStop(0.7, "#c41e3a");
+    blade.addColorStop(1, "#ff4d6d");
+    ctx.fillStyle = blade;
     ctx.beginPath();
-    ctx.moveTo(0, -reach * 0.07);
-    ctx.quadraticCurveTo(reach * 0.36, reach * 0.04, 4, reach * 0.52);
-    ctx.quadraticCurveTo(reach * 0.16, reach * 0.16, 2, reach * 0.05);
+    ctx.moveTo(0, -reach * 0.08);
+    ctx.quadraticCurveTo(reach * 0.42, reach * 0.02, 6, reach * 0.56);
+    ctx.quadraticCurveTo(reach * 0.2, reach * 0.22, 3, reach * 0.08);
+    ctx.quadraticCurveTo(reach * 0.08, -reach * 0.02, 0, -reach * 0.04);
     ctx.closePath();
     ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = "#ffe4ea";
-    ctx.lineWidth = Math.max(1.8, reach * 0.008);
+    ctx.shadowBlur = 18;
+    ctx.strokeStyle = "rgba(255, 80, 100, 0.55)";
+    ctx.lineWidth = Math.max(2, reach * 0.01);
     ctx.beginPath();
-    ctx.moveTo(6, -reach * 0.05);
-    ctx.quadraticCurveTo(reach * 0.3, reach * 0.06, 8, reach * 0.46);
+    ctx.moveTo(4, -reach * 0.05);
+    ctx.quadraticCurveTo(reach * 0.34, reach * 0.05, 10, reach * 0.48);
     ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(255, 220, 230, 0.85)";
+    ctx.lineWidth = Math.max(1.4, reach * 0.006);
+    ctx.beginPath();
+    ctx.moveTo(7, -reach * 0.04);
+    ctx.quadraticCurveTo(reach * 0.3, reach * 0.06, 10, reach * 0.42);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(10, 0, 4, 0.85)";
+    ctx.beginPath();
+    ctx.arc(2, 0, Math.max(3, reach * 0.018), 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -2685,37 +2979,46 @@
     var r = (fx.r || 200) * (push ? (0.2 + progress * 0.95) : (1.05 - progress * 0.55));
     var col = fx.color || "#e8b0ff";
     ctx.save();
+    softAura(ctx, fx.x, fx.y, r * 1.05, "216, 184, 255", fade * 0.2, fade * 0.08);
     ctx.translate(fx.x, fx.y);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = fade * (push ? 0.35 : 0.28);
-    ctx.strokeStyle = col;
-    ctx.lineWidth = push ? 5 : 4;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = fade * 0.18;
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * (push ? 0.55 : 0.75), 0, Math.PI * 2);
-    ctx.fill();
-    for (var i = 0; i < 10; i++) {
-      var a = (Math.PI * 2 * i) / 10 + progress * (push ? 0.4 : -0.8);
-      var len = r * (push ? 0.35 : 0.55);
-      var inward = push ? 0.55 : 0.15;
-      ctx.globalAlpha = fade * 0.55;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 18;
+    for (var ring = 0; ring < 3; ring++) {
+      var rr = r * (1 - ring * 0.12);
+      ctx.globalAlpha = fade * (0.28 - ring * 0.06);
+      ctx.strokeStyle = ring % 2 ? "#ffffff" : col;
+      ctx.lineWidth = (push ? 4.5 : 3.6) - ring;
+      ctx.beginPath();
+      ctx.arc(0, 0, rr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+    for (var i = 0; i < 12; i++) {
+      var a = (Math.PI * 2 * i) / 12 + progress * (push ? 0.55 : -1.1);
+      var len = r * (push ? 0.4 : 0.58);
+      var inward = push ? 0.42 : 0.12;
+      var curl = push ? 0.18 : -0.32;
+      ctx.globalAlpha = fade * 0.5;
       ctx.strokeStyle = i % 2 ? col : "#ffffff";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(Math.cos(a) * r * inward, Math.sin(a) * r * inward);
-      ctx.lineTo(Math.cos(a) * (r * inward + len), Math.sin(a) * (r * inward + len));
+      ctx.quadraticCurveTo(
+        Math.cos(a + curl) * (r * inward + len * 0.55),
+        Math.sin(a + curl) * (r * inward + len * 0.55),
+        Math.cos(a + curl * 1.6) * (r * inward + len),
+        Math.sin(a + curl * 1.6) * (r * inward + len)
+      );
       ctx.stroke();
     }
     if (!push) {
-      ctx.globalAlpha = fade * 0.4;
+      ctx.globalAlpha = fade * 0.45;
       ctx.strokeStyle = "#fff4ff";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, Math.max(8, r * 0.22), 0, Math.PI * 2);
+      ctx.arc(0, 0, Math.max(8, r * 0.2), 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
@@ -2754,37 +3057,37 @@
     var col = fx.color || "#e8b0ff";
     var spin = progress * Math.PI * 4.5;
     ctx.save();
+    softAura(ctx, fx.x, fx.y, r * 0.9, "220, 180, 255", fade * 0.18, fade * 0.08);
     ctx.translate(fx.x, fx.y);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = fade * 0.22;
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
-    ctx.fill();
-    for (var ring = 0; ring < 3; ring++) {
-      var rr = r * (0.35 + ring * 0.22) * (1 - progress * 0.35);
-      ctx.globalAlpha = fade * (0.45 - ring * 0.1);
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 20;
+    for (var ring = 0; ring < 4; ring++) {
+      var rr = r * (0.28 + ring * 0.18) * (1 - progress * 0.3);
+      ctx.globalAlpha = fade * (0.42 - ring * 0.07);
       ctx.strokeStyle = ring % 2 ? "#ffffff" : col;
-      ctx.lineWidth = 2.5 - ring * 0.4;
+      ctx.lineWidth = 3.2 - ring * 0.4;
+      ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.arc(0, 0, rr, spin + ring, spin + ring + Math.PI * 1.4);
+      ctx.arc(0, 0, rr, spin + ring * 0.4, spin + ring * 0.4 + Math.PI * 1.55);
       ctx.stroke();
     }
-    for (var i = 0; i < 8; i++) {
-      var a = spin + (Math.PI * 2 * i) / 8;
-      var r0 = r * 0.15;
-      var r1 = r * (0.7 - progress * 0.25);
-      ctx.globalAlpha = fade * 0.5;
+    for (var i = 0; i < 10; i++) {
+      var a = spin + (Math.PI * 2 * i) / 10;
+      var r0 = r * 0.12;
+      var r1 = r * (0.72 - progress * 0.25);
+      ctx.globalAlpha = fade * 0.48;
       ctx.strokeStyle = i % 2 ? col : "#fff4ff";
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
-      ctx.lineTo(Math.cos(a + 0.55) * r0, Math.sin(a + 0.55) * r0);
+      ctx.quadraticCurveTo(Math.cos(a + 0.4) * r1 * 0.55, Math.sin(a + 0.4) * r1 * 0.55, Math.cos(a + 0.7) * r0, Math.sin(a + 0.7) * r0);
       ctx.stroke();
     }
-    ctx.globalAlpha = fade * 0.7;
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = fade * 0.75;
     ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.arc(0, 0, Math.max(6, r * 0.12 * live), 0, Math.PI * 2);
     ctx.stroke();
@@ -2800,36 +3103,40 @@
     ctx.translate(w.x, w.y);
     ctx.rotate(w.ang || 0);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = fade * 0.2;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 24;
+    ctx.globalAlpha = fade * 0.18;
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.moveTo(-10, -half * 0.35);
-    ctx.lineTo(22, -half);
-    ctx.lineTo(22, half);
-    ctx.lineTo(-10, half * 0.35);
+    ctx.moveTo(-16, -half * 0.2);
+    ctx.quadraticCurveTo(10, -half * 1.15, 28, -half * 0.85);
+    ctx.quadraticCurveTo(18, 0, 28, half * 0.85);
+    ctx.quadraticCurveTo(10, half * 1.15, -16, half * 0.2);
     ctx.closePath();
     ctx.fill();
-    ctx.globalAlpha = fade * 0.75;
+    ctx.globalAlpha = fade * 0.8;
     ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 3.2;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.arc(8, 0, half * 0.95, -1.25, 1.25);
+    ctx.arc(10, 0, half * 0.98, -1.35, 1.35);
     ctx.stroke();
+    ctx.shadowBlur = 16;
     ctx.globalAlpha = fade * 0.55;
     ctx.strokeStyle = col;
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 10;
     ctx.beginPath();
-    ctx.arc(4, 0, half * 0.88, -1.15, 1.15);
+    ctx.arc(6, 0, half * 0.9, -1.2, 1.2);
     ctx.stroke();
+    ctx.shadowBlur = 0;
     ctx.globalAlpha = fade * 0.35;
     ctx.strokeStyle = col;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(-28, -half * 0.55);
-    ctx.lineTo(6, -half * 0.9);
-    ctx.moveTo(-28, half * 0.55);
-    ctx.lineTo(6, half * 0.9);
+    ctx.moveTo(-32, -half * 0.5);
+    ctx.quadraticCurveTo(-4, -half * 0.85, 8, -half * 0.95);
+    ctx.moveTo(-32, half * 0.5);
+    ctx.quadraticCurveTo(-4, half * 0.85, 8, half * 0.95);
     ctx.stroke();
     ctx.restore();
   }
@@ -2840,33 +3147,49 @@
     var ang = fx.ang || 0;
     var len = (fx.len || 320) * (0.35 + progress * 0.75);
     var halfW = fx.halfW || 62;
+    var col = fx.color || "#d8c8ff";
     ctx.save();
     ctx.translate(fx.x, fx.y);
     ctx.rotate(ang);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = fade * 0.12;
-    ctx.fillStyle = fx.color || "#d8c8ff";
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 20;
+    ctx.globalAlpha = fade * 0.14;
+    ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.moveTo(0, -halfW * 0.35);
-    ctx.lineTo(len, -halfW);
-    ctx.lineTo(len, halfW);
-    ctx.lineTo(0, halfW * 0.35);
+    ctx.moveTo(0, -halfW * 0.25);
+    ctx.quadraticCurveTo(len * 0.4, -halfW * 1.1, len, -halfW * 0.9);
+    ctx.quadraticCurveTo(len * 0.7, 0, len, halfW * 0.9);
+    ctx.quadraticCurveTo(len * 0.4, halfW * 1.1, 0, halfW * 0.25);
     ctx.closePath();
     ctx.fill();
-    ctx.globalAlpha = fade * 0.28;
-    ctx.strokeStyle = fx.color || "#d8c8ff";
-    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = fade * 0.4;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(8, -halfW * 0.45);
-    ctx.lineTo(len * 0.95, -halfW * 0.85);
-    ctx.moveTo(8, halfW * 0.45);
-    ctx.lineTo(len * 0.95, halfW * 0.85);
+    ctx.moveTo(8, -halfW * 0.4);
+    ctx.quadraticCurveTo(len * 0.5, -halfW * 0.95, len * 0.96, -halfW * 0.72);
+    ctx.moveTo(8, halfW * 0.4);
+    ctx.quadraticCurveTo(len * 0.5, halfW * 0.95, len * 0.96, halfW * 0.72);
     ctx.stroke();
-    ctx.globalAlpha = fade * 0.22;
+    ctx.globalAlpha = fade * 0.7;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(len * 0.15, 0);
-    ctx.lineTo(len * 0.92, 0);
+    ctx.moveTo(12, 0);
+    ctx.quadraticCurveTo(len * 0.5, Math.sin(progress * 10) * 5, len * 0.92, 0);
     ctx.stroke();
+    for (var drag = 0; drag < 4; drag++) {
+      var dx = len * (0.18 + drag * 0.16);
+      ctx.globalAlpha = fade * (0.18 - drag * 0.03);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 7 - drag;
+      ctx.beginPath();
+      ctx.moveTo(dx - 16, -halfW * 0.3);
+      ctx.quadraticCurveTo(dx, 0, dx - 16, halfW * 0.3);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -2883,22 +3206,36 @@
     ctx.save();
     ctx.translate(fx.x, fx.y);
     ctx.globalCompositeOperation = "lighter";
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 22;
+    for (var trail = 3; trail >= 1; trail--) {
+      var lag = trail * 0.14;
+      var tm = mid - lag;
+      ctx.globalAlpha = fade * (0.18 / trail);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw * (1.4 + trail * 0.2);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (0.9 - trail * 0.03), tm - half * 0.7, tm + half * 0.7);
+      ctx.stroke();
+    }
     ctx.globalAlpha = fade * 0.55;
     ctx.strokeStyle = col;
     ctx.lineWidth = lw;
-    ctx.lineCap = "round";
     ctx.beginPath();
     ctx.arc(0, 0, r, mid - half, mid + half);
     ctx.stroke();
-    ctx.globalAlpha = fade * 0.9;
+    ctx.globalAlpha = fade * 0.95;
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = Math.max(3, lw * 0.38);
+    ctx.shadowBlur = 12;
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.98, mid - half * 0.85, mid + half * 0.85);
     ctx.stroke();
-    ctx.globalAlpha = fade * 0.25;
+    ctx.globalAlpha = fade * 0.22;
     ctx.strokeStyle = col;
     ctx.lineWidth = Math.max(14, lw * 1.75);
+    ctx.shadowBlur = 28;
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.92, mid - half * 0.6, mid + half * 0.6);
     ctx.stroke();
@@ -2925,34 +3262,44 @@
     var col = fx.color || "#e8b0ff";
     var sweep = Math.min(Math.PI * 1.6, progress * Math.PI * 1.85);
     ctx.save();
+    softAura(ctx, x, y, r * 0.85, "220, 180, 255", fade * 0.12, fade * 0.05);
     ctx.translate(x, y);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = fade * 0.28;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 24;
+    for (var drag = 4; drag >= 1; drag--) {
+      ctx.globalAlpha = fade * (0.12 / drag);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(14, r * 0.1) + drag * 3;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (0.88 - drag * 0.02), ang - sweep - drag * 0.08, ang - drag * 0.05);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = fade * 0.35;
     ctx.strokeStyle = col;
     ctx.lineWidth = Math.max(10, r * 0.07);
-    ctx.lineCap = "round";
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.9, ang - sweep, ang);
     ctx.stroke();
-    ctx.globalAlpha = fade * 0.55;
-    ctx.strokeStyle = col;
-    ctx.lineWidth = Math.max(5, r * 0.035);
+    ctx.globalAlpha = fade * 0.6;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = Math.max(4, r * 0.03);
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.92, ang - sweep * 0.7, ang);
+    ctx.arc(0, 0, r * 0.93, ang - sweep * 0.75, ang);
     ctx.stroke();
     ctx.globalAlpha = fade * 0.9;
     ctx.save();
     ctx.rotate(ang);
-    ctx.shadowColor = col;
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 18;
     ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 3.4;
     ctx.beginPath();
     ctx.moveTo(6, 0);
     ctx.lineTo(r * 0.96, 0);
     ctx.stroke();
     ctx.strokeStyle = col;
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 8;
     ctx.globalAlpha = fade * 0.55;
     ctx.beginPath();
     ctx.moveTo(8, 0);
@@ -2969,19 +3316,9 @@
     if (L.phase === "spin") {
       var k = Math.min(1, L.t / Math.max(0.05, L.dur));
       ctx.save();
-      ctx.strokeStyle = "rgba(196,30,58," + (0.2 + k * 0.45) + ")";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.arc(u.x, u.y, r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = 0.12 + k * 0.18;
-      ctx.fillStyle = "#c41e3a";
-      ctx.beginPath();
-      ctx.arc(u.x, u.y, 18 + k * 26, 0, Math.PI * 2);
-      ctx.fill();
+      softAura(ctx, u.x, u.y, r * (0.35 + k * 0.2), "140, 10, 30", 0.12 + k * 0.1, 0.05 + k * 0.05);
+      softAura(ctx, u.x, u.y, 22 + k * 30, "196, 30, 58", 0.2 + k * 0.2, 0.08);
+      softRipple(ctx, u.x, u.y, r * (0.55 + k * 0.2), "196, 30, 58", 0.12 + k * 0.18, 1.4);
       ctx.restore();
       var appear = Math.max(0, (k - 0.28) / 0.72);
       appear = appear * appear;
@@ -3023,10 +3360,13 @@
       ty: p.y,
       pierce: true,
       hold: true,
-      hit: {}
+      hit: {},
+      spear: true
     };
     u.leapZ = 0;
     G.burst(state, u.x, u.y, "#ff9a3a", 16, 140);
+    G.burst(state, u.x, u.y, "#ffe08a", 8, 70);
+    if (G.combat && G.combat.spawnDashBurst) G.combat.spawnDashBurst(state, "#ff9a3a");
     return true;
   }
 
@@ -3345,24 +3685,44 @@
 
   function startPsychSlam(state, u) {
     var land = aim(state);
-    throwArc(state, u, land, {
+    var p = throwArc(state, u, land, {
       kind: "grenade",
       land: "psych_slam",
       color: "#b08cff",
       boomR: 96,
-      r: 8,
+      r: 10,
       dur: 0.55,
       dmg: Math.max(6, Math.round(u.def.dmg * 0.55 * C().dmgMul(state)))
     });
+    if (p) {
+      p.psychHammer = true;
+      p.pebbleAcc = 0;
+    }
     state.floaters.push(G.createFloater(u.x, u.y - 16, "martelo", "#b08cff"));
     return true;
   }
 
   function applyPsychSlam(state, x, y, dmg, r) {
     r = r || 96;
-    G.burst(state, x, y, "#b08cff", 18, 120);
-    G.burst(state, x, y, "#f0e8ff", 10, 70);
-    state.vfx.push({ psychSlam: true, x: x, y: y, r: r, t: 0.55, max: 0.55 });
+    G.burst(state, x, y, "#b08cff", 22, 140);
+    G.burst(state, x, y, "#f0e8ff", 14, 90);
+    G.burst(state, x, y, "#6a40b0", 10, 60);
+    for (var peb = 0; peb < 14; peb++) {
+      var pa = Math.random() * Math.PI * 2;
+      var ps = 40 + Math.random() * 90;
+      state.particles.push({
+        x: x,
+        y: y,
+        vx: Math.cos(pa) * ps,
+        vy: Math.sin(pa) * ps - 40,
+        life: 0.55 + Math.random() * 0.35,
+        max: 0.8,
+        size: 2.2 + Math.random() * 3.2,
+        color: peb % 2 ? "#7a6a90" : "#4a3a60",
+        ash: true
+      });
+    }
+    state.vfx.push({ psychSlam: true, x: x, y: y, r: r, t: 0.72, max: 0.72 });
     for (var i = 0; i < state.enemies.length; i++) {
       var e = state.enemies[i];
       if (e.hp <= 0 || e.scenery) continue;
@@ -3712,6 +4072,22 @@
 
   function onEnemyKilled(state, e) {
     if (!e || e.fake || e.decoy) return;
+    if (state.possess && state.possess.id === e.id) {
+      var fearR = 150;
+      for (var fi = 0; fi < state.enemies.length; fi++) {
+        var fe = state.enemies[fi];
+        if (fe.hp <= 0 || fe.id === e.id || fe.scenery) continue;
+        if (hypot(fe.x - e.x, fe.y - e.y) > fearR + (fe.def.size || 10)) continue;
+        applyFear(state, fe, 1.2);
+      }
+      spawnGhostEcho(state, e.x, e.y, state.possess.dmg || 8);
+      G.burst(state, e.x, e.y, "#a090ff", 22, 140);
+      G.burst(state, e.x, e.y, "#e8d8ff", 12, 80);
+      state.vfx = state.vfx || [];
+      state.vfx.push({ hauntPoof: true, x: e.x, y: e.y, r: 64, t: 0.42, max: 0.42, color: "#a090ff" });
+      e.possessed = false;
+      state.possess = null;
+    }
     if (state.run && !state.run.radioHot) {
       state.run.radioStreak = (state.run.radioStreak | 0) + 1;
       if (state.run.radioStreak >= 12) {
@@ -4222,18 +4598,19 @@
   function drawPhalanxBeam(ctx, fx) {
     var k = Math.max(0, Math.min(1, fx.t / (fx.max || 0.22)));
     ctx.save();
-    ctx.strokeStyle = "rgba(255, 244, 196, " + (0.25 + k * 0.7) + ")";
-    ctx.shadowColor = "#ffe08a";
-    ctx.shadowBlur = 14;
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = "rgba(255, 244, 196, " + (0.2 + k * 0.55) + ")";
+    ctx.shadowColor = "#fff4c8";
+    ctx.shadowBlur = 22;
     ctx.lineCap = "round";
-    ctx.lineWidth = 5.5 * k + 1.5;
+    ctx.lineWidth = 8 * k + 2;
     ctx.beginPath();
     ctx.moveTo(fx.x0, fx.y0);
     ctx.lineTo(fx.x1, fx.y1);
     ctx.stroke();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = "rgba(255, 255, 255, " + (0.45 * k) + ")";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(255, 255, 255, " + (0.55 * k) + ")";
+    ctx.lineWidth = 2.4;
+    ctx.shadowBlur = 10;
     ctx.beginPath();
     ctx.moveTo(fx.x0, fx.y0);
     ctx.lineTo(fx.x1, fx.y1);
@@ -4275,17 +4652,25 @@
     for (var a0 = 0; a0 < n; a0++) if (phalanxAlive(guards[a0])) anyAlive = true;
     if (anyAlive) {
       ctx.save();
-      ctx.fillStyle = z.mode === "thermo" ? "rgba(255, 90, 50, 0.16)" : "rgba(196, 164, 90, 0.1)";
-      ctx.beginPath();
-      ctx.arc(z.x, z.y, Math.max(36, ring - 28), 0, Math.PI * 2);
-      ctx.fill();
       if (z.mode === "thermo") {
+        softAura(ctx, z.x, z.y, Math.max(42, ring - 18), "255, 120, 60", 0.18, 0.09, 0.36);
         var pulse = 0.25 + Math.sin((z.thrust || 0) * 2) * 0.12;
-        ctx.strokeStyle = "rgba(255, 210, 120, " + (0.45 + pulse) + ")";
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(z.x, z.y, 22 + pulse * 10, 0, Math.PI * 2);
-        ctx.stroke();
+        softAura(ctx, z.x, z.y, 28 + pulse * 14, "255, 230, 160", 0.22 + pulse, 0.1, 0);
+      } else {
+        softAura(ctx, z.x, z.y, Math.max(42, ring - 12), "255, 236, 180", 0.14, 0.07, 0.34);
+        softAura(ctx, z.x, z.y, Math.max(28, ring * 0.45), "255, 250, 230", 0.1, 0.05, 0);
+        drawAuraWaves(ctx, z.x, z.y, Math.max(36, ring - 20), time, "255, 230, 160", 0.75, 3);
+        ctx.globalCompositeOperation = "lighter";
+        for (var ray = 0; ray < 8; ray++) {
+          var ra = time * 0.4 + ray * (Math.PI * 2 / 8);
+          ctx.strokeStyle = "rgba(255, 248, 210, 0.12)";
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(z.x + Math.cos(ra) * 18, z.y + Math.sin(ra) * 18);
+          ctx.lineTo(z.x + Math.cos(ra) * (ring - 30), z.y + Math.sin(ra) * (ring - 30));
+          ctx.stroke();
+        }
+        ctx.globalCompositeOperation = "source-over";
       }
       ctx.restore();
     }
@@ -4299,21 +4684,26 @@
         continue;
       }
       ctx.save();
-      ctx.strokeStyle = "rgba(196, 164, 90, 0.55)";
-      ctx.lineWidth = 2.2;
+      ctx.globalCompositeOperation = "lighter";
       ctx.beginPath();
       ctx.arc(z.x, z.y, Math.max(36, ring - 8), a - half * 0.78, a + half * 0.78);
+      ctx.strokeStyle = "rgba(255, 240, 196, 0.4)";
+      ctx.lineWidth = 3.2;
       ctx.stroke();
+      ctx.globalCompositeOperation = "source-over";
       ctx.restore();
       ctx.save();
       ctx.translate(px, py);
       ctx.rotate(a + Math.PI / 2);
       ctx.fillStyle = "rgba(80, 60, 28, 0.8)";
       ctx.fillRect(-4, -14, 8, 14);
-      ctx.fillStyle = "rgba(232, 200, 120, 0.9)";
+      ctx.fillStyle = "rgba(255, 236, 180, 0.95)";
+      ctx.shadowColor = "#fff4c8";
+      ctx.shadowBlur = 10;
       ctx.beginPath();
-      ctx.ellipse(0, -14, 4, 1.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -14, 4.4, 2, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
       ctx.restore();
       var dir = z.mode === "thermo" ? a + Math.PI : a;
       var stab = z.mode === "thermo" ? (0.55 + Math.sin((z.thrust || 0)) * 0.45) : 1;
@@ -4321,16 +4711,22 @@
       var sx = px + Math.cos(dir) * sLen;
       var sy = py + Math.sin(dir) * sLen;
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 240, 196, 0.85)";
+      ctx.strokeStyle = "rgba(255, 250, 230, 0.95)";
       ctx.shadowColor = "#ffe08a";
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 16;
       ctx.lineCap = "round";
-      ctx.lineWidth = 3.4;
+      ctx.lineWidth = 4.2;
       ctx.beginPath();
       ctx.moveTo(px, py);
       ctx.lineTo(sx, sy);
       ctx.stroke();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.lineWidth = 1.6;
       ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
       ctx.restore();
       drawPhalanxDummy(ctx, def, px, py, z.mode === "thermo" ? dir : a, g, time, k);
       ctx.save();
@@ -4362,6 +4758,10 @@
     u.knifeAct = null;
     state.assassinHunt = { id: u.id, wait: 0 };
     state.floaters.push(G.createFloater(u.x, u.y - 18, "execução", "#c8a0ff"));
+    G.burst(state, u.x, u.y, "#c8a0ff", 16, 110);
+    G.burst(state, u.x, u.y, "#e8d8ff", 8, 50);
+    state.vfx = state.vfx || [];
+    state.vfx.push({ hauntPoof: true, x: u.x, y: u.y, r: 28, t: 0.28, max: 0.28, color: "#c8a0ff" });
   }
 
   function tickAssassinHunt(state, dt) {
@@ -4387,7 +4787,10 @@
     clampField(state, u);
     var dmg = Math.round(u.def.dmg * C().dmgMul(state) * 2.6 * (1 + (u.execDmg || 0)));
     C().hurt(state, tgt, dmg, u.x, u.y, true);
-    G.burst(state, tgt.x, tgt.y, "#c8a0ff", 14, 120);
+    G.burst(state, tgt.x, tgt.y, "#c8a0ff", 18, 140);
+    G.burst(state, tgt.x, tgt.y, "#ffffff", 8, 60);
+    state.vfx = state.vfx || [];
+    state.vfx.push({ hauntPoof: true, x: tgt.x, y: tgt.y, r: 36, t: 0.32, max: 0.32, color: "#c8a0ff" });
     if (tgt.hp > 0) {
       u.detached = false;
       state.assassinHunt = null;
@@ -4809,6 +5212,8 @@
     zoneAura(state);
     tickBumper(state, dt);
     tickTimedFlags(state, dt);
+    tickEchoBursts(state, dt);
+    tickPossess(state, dt);
 
     if ((state.hauntT || 0) > 0) {
       state.hauntT = Math.max(0, state.hauntT - dt);
@@ -4949,6 +5354,7 @@
     updateBeams(state, dt);
     tickJoltArcs(state, dt);
     updateZones(state, dt);
+    tickParachutes(state, dt);
     tickFirewaves(state, dt);
     syncPhalanxHold(state);
     updateStickies(state, dt);
@@ -5153,7 +5559,8 @@
       homing: !!w.homing,
       boomR: w.boomR || 0,
       r: w.r || 4,
-      dmgMul: 0.85
+      dmgMul: 0.85,
+      glowShot: !(w.kind === "grenade" || w.kind === "missile")
     });
   }
 
@@ -5313,6 +5720,46 @@
         }
         m.t -= dt;
         if (m.hp <= 0 || m.t <= 0) state.minions.splice(i, 1);
+        continue;
+      }
+      if (m.kind === "ghost_decoy") {
+        var drift = (state.time || 0) * 3 + m.x * 0.01;
+        m.x += Math.sin(drift) * 12 * dt;
+        m.y += Math.cos(drift * 0.8) * 10 * dt;
+        clampField(state, m);
+        m.t -= dt;
+        if (m.hp <= 0 || m.t <= 0) {
+          state.vfx = state.vfx || [];
+          state.vfx.push({ hauntPoof: true, x: m.x, y: m.y, r: 24, t: 0.26, max: 0.26, color: "#a090ff" });
+          state.minions.splice(i, 1);
+        }
+        continue;
+      }
+      if (m.kind === "ghost_echo") {
+        var et = C().nearest(state.enemies, m.x, m.y);
+        if (et) {
+          var ea = angTo(m, et);
+          m.x += Math.cos(ea) * 150 * dt;
+          m.y += Math.sin(ea) * 150 * dt;
+          clampField(state, m);
+          m.hitCd = (m.hitCd || 0) - dt;
+          if (m.hitCd <= 0 && hypot(et.x - m.x, et.y - m.y) < (et.def.size || 10) + 14) {
+            m.hitCd = 0.35;
+            C().hurt(state, et, m.dmg || 6, m.x, m.y, true);
+            G.burst(state, et.x, et.y, "#c8b0ff", 5, 36);
+          }
+        } else {
+          var home = Math.atan2((state.squad.y || 0) - m.y, (state.squad.x || 0) - m.x);
+          m.x += Math.cos(home) * 90 * dt;
+          m.y += Math.sin(home) * 90 * dt;
+          clampField(state, m);
+        }
+        m.t -= dt;
+        if (m.hp <= 0 || m.t <= 0) {
+          state.vfx = state.vfx || [];
+          state.vfx.push({ hauntPoof: true, x: m.x, y: m.y, r: 20, t: 0.22, max: 0.22, color: "#c8b0ff" });
+          state.minions.splice(i, 1);
+        }
         continue;
       }
       var p = aim(state);
@@ -6494,7 +6941,7 @@
         });
       } else if (kind === "sniper") {
         var cd = hypot(aim(state).x - state.squad.x, aim(state).y - state.squad.y);
-        bolt(state, u, ang, { pierce: true, hitsLeft: 8, lifeDist: 5000, dmgMul: 0.4 + Math.min(2.1, cd / 280), r: 4, homing: false });
+        bolt(state, u, ang, { pierce: true, hitsLeft: 8, dmgMul: 0.4 + Math.min(2.1, cd / 280), r: 4, homing: false });
       } else if (kind === "metralhador") {
         if ((state.mgFocusT || 0) > 0) {
           for (var fs = -2; fs <= 2; fs++) bolt(state, u, ang, { r: 2.5, speed: 430, dmgMul: 0.55, ox: Math.cos(ang + Math.PI / 2) * fs * 1.6, oy: Math.sin(ang + Math.PI / 2) * fs * 1.6 });
@@ -6502,7 +6949,11 @@
           for (var s = -2; s <= 2; s++) bolt(state, u, ang + s * 0.16, { r: 2.5, speed: 400, dmgMul: 0.55 });
         }
       } else if (kind === "fuzileiro" || kind === "designado") {
-        bolt(state, u, ang, { r: 3, lifeDist: kind === "designado" ? 5000 : undefined });
+        bolt(state, u, ang, {
+          r: kind === "designado" ? 3.2 : 3,
+          color: kind === "designado" ? "#d0f4ff" : "#fff4b0",
+          glowShot: true
+        });
       } else if (kind === "observador") {
         var spot = C().nearest(state.enemies, aim(state).x, aim(state).y);
         bolt(state, u, ang, {
@@ -6511,7 +6962,7 @@
           r: 3.5,
           speed: 460,
           color: "#80e0ff",
-          lifeDist: 5000
+          glowShot: true
         });
       } else if (kind === "anti_material") {
         u.atmShots = (u.atmShots || 0) + 1;
@@ -6528,7 +6979,8 @@
           hitsLeft: 8,
           eraseShots: true,
           color: "#141418",
-          lifeDist: 5000
+          homing: false,
+          glowShot: true
         });
       } else if (kind === "dualista") {
         var pair = ++state.pairSeq;
@@ -6556,24 +7008,24 @@
         var lifeD = Math.round(110 * rangeMul);
         for (var f = 0; f < pellets; f++) {
           var fa = ang + (f - (pellets - 1) / 2) * spread;
-          bolt(state, u, fa, { r: 2.5, dmgMul: 0.42, lifeDist: lifeD });
+          bolt(state, u, fa, { r: 2.5, dmgMul: 0.42, lifeDist: lifeD, color: "#ffd0b0", glowShot: true });
         }
         if ((u.doubleGunT || 0) > 0) {
           for (var f2 = 0; f2 < pellets; f2++) {
             var fa2 = ang + 0.08 + (f2 - (pellets - 1) / 2) * spread;
-            bolt(state, u, fa2, { r: 2.5, dmgMul: 0.42, lifeDist: lifeD });
+            bolt(state, u, fa2, { r: 2.5, dmgMul: 0.42, lifeDist: lifeD, color: "#ffb070", glowShot: true });
           }
         }
       } else if (kind === "cirurgiao") {
         bolt(state, u, ang, { kind: "scalpel", r: 4, speed: 380, color: "#ffd0d0", bleed: true, lifeDist: 220 });
       } else if (kind === "revolver") {
-        bolt(state, u, ang, { pierce: true, hitsLeft: 5, enemyBounce: 3, bounceMul: 1, bounceAdd: true, baseDmg: u.def.dmg, r: 4, speed: 320, lifeDist: 820 });
+        bolt(state, u, ang, { pierce: true, hitsLeft: 5, enemyBounce: 3, bounceMul: 1, bounceAdd: true, baseDmg: u.def.dmg, r: 4, speed: 320, lifeDist: 820, color: "#ffe0b0", glowShot: true, ricoShot: true });
       } else if (kind === "torreta") {
-        bolt(state, u, ang, { kind: "cannon", r: 5, speed: 340 });
+        bolt(state, u, ang, { kind: "cannon", r: 5, speed: 340, color: "#fff3b0", glowShot: true });
       } else if (kind === "saqueador") {
         fireSaqueador(state, u, ang);
       } else if (kind === "sabotador") {
-        bolt(state, u, ang, { sticky: true, kind: "grenade", r: 5, speed: 300 });
+        bolt(state, u, ang, { sticky: true, kind: "grenade", r: 5, speed: 300, color: "#6a70c8", stickyBomb: true });
       } else if (kind === "missil") {
         u.missilShots = (u.missilShots || 0) + 1;
         var moving = hypot(state.squad.vx || 0, state.squad.vy || 0) > 28;
@@ -6625,6 +7077,8 @@
             homeCursor: true,
             r: 3,
             speed: 480,
+            color: (u.runicT || 0) > 0 ? "#2ad8ff" : "#9ec4ff",
+            glowShot: true,
             ox: Math.cos(ang + Math.PI / 2) * (gs - 1) * 5,
             oy: Math.sin(ang + Math.PI / 2) * (gs - 1) * 5
           };
@@ -6653,7 +7107,7 @@
           bolt(state, u, ang, { r: 7, speed: 440, color: "#d8f4ff" });
         }
       } else if (kind === "helicoptero") {
-        bolt(state, u, ang, { r: 3, speed: 460 });
+        bolt(state, u, ang, { r: 3, speed: 460, color: "#3ef0ff", glowShot: true });
       } else if (kind === "radio") {
         var land = aim(state);
         var lx = land.x - u.x;
@@ -6671,6 +7125,30 @@
           var oy = (Math.random() - 0.5) * 36;
           throwArc(state, u, { x: aimP.x + ox, y: aimP.y + oy }, { kind: "mine", land: "mine", dmg: u.def.dmg, dur: 0.48 });
         }
+      } else if (kind === "infiltrador") {
+        bolt(state, u, ang, { r: 2.4, speed: 460, color: "#c8c8e0", stealthShot: true, glowShot: true });
+      } else if (kind === "assassino") {
+        bolt(state, u, ang, { r: 2.8, speed: 480, color: "#c8a0ff", stealthShot: true, glowShot: true });
+      } else if (kind === "fantasma") {
+        bolt(state, u, ang, {
+          r: 3.2,
+          speed: 400,
+          color: "#c8b0ff",
+          glowShot: true,
+          hauntBolt: true,
+          pierce: true,
+          hitsLeft: 6,
+          dmgMul: 0.5,
+          echoBurst: true
+        });
+      } else if (kind === "batedor" || kind === "mensageiro" || kind === "ponta_lanca") {
+        bolt(state, u, ang, { r: 2.8, speed: 450, color: kind === "ponta_lanca" ? "#ffb070" : "#ffe08a", glowShot: true });
+      } else if (kind === "pistoleiro" || kind === "socorrista" || kind === "oficial" || kind === "capelao") {
+        bolt(state, u, ang, { r: 2.6, speed: 430, color: kind === "capelao" ? "#f0e0a0" : "#b8ffd4", glowShot: true });
+      } else if (kind === "giratoria") {
+        bolt(state, u, ang, { r: 2.4, speed: 520, color: "#9ec4ff", glowShot: true });
+      } else if (kind === "recruta") {
+        bolt(state, u, ang, { r: 2.8, color: "#d7f1ff", glowShot: true });
       } else {
         bolt(state, u, ang, {});
       }
@@ -6708,8 +7186,11 @@
       knockEnemy(state, hit, p.x, p.y, 18);
     }
     if (p.ownerKind === "assassino" && hit.team === "enemy") applySilence(state, hit);
-    if (p.ownerKind === "fantasma" && hit.team === "enemy") tryShotFear(state, hit);
-    if ((state.hauntShotT || 0) > 0 && hit.team === "enemy") tryShotFear(state, hit);
+    if (p.echoBurst && hit.team === "enemy" && !p.echoSpawned) {
+      p.echoSpawned = true;
+      spawnEchoBurst(state, hit.x, hit.y, p.echoDmg || p.dmg);
+    }
+    if (hit.team === "enemy") possessDrain(state, p, hit);
     if (p.ownerKind === "cirurgiao" && hit.team === "enemy") {
       hit.bleedT = 5;
       hit.bleedDps = Math.max(hit.bleedDps || 0, p.dmg * 0.91);
@@ -6775,6 +7256,24 @@
         p.y = ar.y0 + (ar.ty - ar.y0) * k;
         ar.z = 4 * k * (1 - k) * 70;
         p.z = ar.z;
+        if (p.psychHammer) {
+          p.pebbleAcc = (p.pebbleAcc || 0) + dt;
+          if (p.pebbleAcc >= 0.04) {
+            p.pebbleAcc = 0;
+            var ba = Math.random() * Math.PI * 2;
+            state.particles.push({
+              x: p.x + Math.cos(ba) * 8,
+              y: p.y - (p.z || 0) + Math.sin(ba) * 4,
+              vx: Math.cos(ba) * 18,
+              vy: Math.sin(ba) * 12 - 25,
+              life: 0.35 + Math.random() * 0.2,
+              max: 0.55,
+              size: 1.8 + Math.random() * 2.4,
+              color: Math.random() < 0.5 ? "#8a7aa8" : "#5a4a70",
+              ash: true
+            });
+          }
+        }
         if (k >= 1) {
           if (ar.land === "mine") {
             var eng = lead(state, "engenheiro") || lead(state, "mineiro") || { def: { dmg: 22 }, kind: "engenheiro" };
@@ -6982,10 +7481,11 @@
     for (var i = 0; i < (state.minions || []).length; i++) {
       var m = state.minions[i];
       if (m.hp <= 0) continue;
-      var taunt = m.kind === "elite" || m.kind === "cmd_recruit" || (m.kind === "mech_dog" && (m.lureT || 0) > 0);
+      var taunt = m.kind === "elite" || m.kind === "cmd_recruit" || m.kind === "ghost_decoy" || (m.kind === "mech_dog" && (m.lureT || 0) > 0);
       if (!taunt) continue;
       var d = hypot(m.x - e.x, m.y - e.y);
       if (m.kind === "mech_dog") d *= 0.52;
+      if (m.kind === "ghost_decoy") d *= 0.55;
       if (d < bestD) {
         bestD = d;
         best = m;
@@ -7069,12 +7569,22 @@
     if (id === "reap") return reapCharge(state, u);
     if (id === "suppress") {
       state.suppressT = 5;
+      for (var suz = 0; suz < state.units.length; suz++) {
+        if (state.units[suz].hp > 0 && state.units[suz].kind === "fuzileiro") state.units[suz].suppressFx = 5;
+      }
       state.floaters.push(G.createFloater(u.x, u.y - 18, "supressão", "#4aa3ff"));
+      G.burst(state, u.x, u.y, "#4aa3ff", 16, 110);
+      G.burst(state, u.x, u.y, "#b8dcff", 8, 60);
       return true;
     }
     if (id === "focus_fire") {
       state.mgFocusT = 8;
+      for (var mfx = 0; mfx < state.units.length; mfx++) {
+        if (state.units[mfx].hp > 0 && state.units[mfx].kind === "metralhador") state.units[mfx].focusFx = 8;
+      }
       state.floaters.push(G.createFloater(u.x, u.y - 18, "foco absoluto", "#2f7dff"));
+      G.burst(state, u.x, u.y, "#2f7dff", 18, 120);
+      G.burst(state, u.x, u.y, "#9ec4ff", 10, 70);
       return true;
     }
     if (id === "blackhole") {
@@ -7085,7 +7595,8 @@
     if (id === "hijack" || id === "pilantragem") {
       u.pilantraT = 10;
       state.floaters.push(G.createFloater(u.x, u.y - 18, "pilantragem", "#c86a3a"));
-      G.burst(state, u.x, u.y, "#c86a3a", 14, 90);
+      G.burst(state, u.x, u.y, "#c86a3a", 18, 110);
+      G.burst(state, u.x, u.y, "#ffd0a0", 10, 60);
       return true;
     }
     if (id === "storm" || id === "coil") return placeCoilTower(state, u);
@@ -7102,6 +7613,8 @@
         var markT = host.obsMarkT;
         zone(state, { kind: "obsmark", x: host.x, y: host.y, r: 36, t: markT, max: markT, followId: host.id });
         state.floaters.push(G.createFloater(host.x, host.y - 18, "marcado", "#80e0ff"));
+        G.burst(state, host.x, host.y, "#80e0ff", 14, 90);
+        G.burst(state, host.x, host.y, "#e8ffff", 8, 50);
       } else {
         u.activeCd = 0;
         for (var fi = 0; fi < state.units.length; fi++) {
@@ -7129,6 +7642,9 @@
         dmg: 0.25,
         global: true
       });
+      G.burst(state, u.x, u.y, "#ffe08a", 20, 140);
+      G.burst(state, u.x, u.y, "#fff4c8", 10, 70);
+      state.floaters.push(G.createFloater(u.x, u.y - 18, "ordem", "#ffe08a"));
       return true;
     }
     if (id === "kit") {
@@ -7148,7 +7664,10 @@
         if (!enemyInPuddle(state, ke)) continue;
         state.drops.push(G.createDrop(ke.x, ke.y, "hp", { value: 14 }));
       }
-      G.burst(state, sx, sy, "#7cffb0", 16, 90);
+      G.burst(state, sx, sy, "#7cffb0", 22, 120);
+      G.burst(state, sx, sy, "#e8ffe8", 12, 70);
+      state.vfx = state.vfx || [];
+      state.vfx.push({ kitBurst: true, x: sx, y: sy, r: 54, t: 0.45, max: 0.45, color: "#7cffb0" });
       return true;
     }
     if (id === "scalpel_rain") {
@@ -7157,9 +7676,14 @@
     }
     if (id === "bucknade" || id === "double_shotgun") {
       for (var ds = 0; ds < state.units.length; ds++) {
-        if (state.units[ds].hp > 0 && state.units[ds].kind === "fora_da_lei") state.units[ds].doubleGunT = 5;
+        if (state.units[ds].hp > 0 && state.units[ds].kind === "fora_da_lei") {
+          state.units[ds].doubleGunT = 5;
+          state.units[ds].doubleFx = 5;
+        }
       }
       state.floaters.push(G.createFloater(u.x, u.y - 18, "double shotgun", "#ff8a4a"));
+      G.burst(state, u.x, u.y, "#ff8a4a", 18, 120);
+      G.burst(state, u.x, u.y, "#ffe08a", 10, 60);
       return true;
     }
     if (id === "energy_blade" || id === "overcharge") {
@@ -7213,6 +7737,8 @@
         life: 1.8
       });
       rk.boomOnCursor = true;
+      G.burst(state, dr.x, dr.y, "#c46bff", 16, 100);
+      G.burst(state, dr.x, dr.y, "#ffe08a", 10, 60);
       return true;
     }
     if (id === "napalm") return false;
@@ -7238,6 +7764,7 @@
     }
     if (id === "hook") {
       startHook(state);
+      G.burst(state, u.x, u.y, "#7cffb0", 12, 80);
       return true;
     }
     if (id === "deploy") {
@@ -7245,6 +7772,19 @@
       return true;
     }
     if (id === "detonate") {
+      for (var sti = 0; sti < state.stickies.length; sti++) {
+        var st = state.stickies[sti];
+        var sx = st.x;
+        var sy = st.y;
+        for (var sej = 0; sej < state.enemies.length; sej++) {
+          if (state.enemies[sej].id === st.eid) {
+            sx = state.enemies[sej].x;
+            sy = state.enemies[sej].y;
+            break;
+          }
+        }
+        G.burst(state, sx, sy, "#6a70c8", 12, 70);
+      }
       detonateStickies(state);
       return true;
     }
@@ -7273,14 +7813,8 @@
       });
       return true;
     }
-    if (id === "haunt") {
-      state.hauntT = 3;
-      state.hauntShotT = 10;
-      state.phaseOn = true;
-      state.run.smokeT = Math.max(state.run.smokeT || 0, 3);
-      for (var hi = 0; hi < state.enemies.length; hi++) state.enemies[hi].hauntTagged = false;
-      G.burst(state, state.squad.x, state.squad.y, "#a090ff", 18, 140);
-      return true;
+    if (id === "possess" || id === "haunt") {
+      return applyPossess(state, u);
     }
     if (id === "execute_dash") {
       startAssassinHunt(state, u);
@@ -7327,17 +7861,22 @@
           oy: Math.sin(baseAng + Math.PI / 2) * (n - 5.5) * 2.2
         });
       }
-      G.burst(state, u.x, u.y, "#c46bff", 16, 100);
+      G.burst(state, u.x, u.y, "#c46bff", 22, 130);
+      G.burst(state, u.x, u.y, "#ffe08a", 12, 70);
       return true;
     }
     if (id === "psych_slam") return startPsychSlam(state, u);
     if (id === "stormtrooper") {
       for (var sti = 0; sti < state.units.length; sti++) {
         var su = state.units[sti];
-        if (su.hp > 0 && su.kind === "escolhido") su.stormT = 6;
+        if (su.hp > 0 && su.kind === "escolhido") {
+          su.stormT = 6;
+          su.stormFx = 6;
+        }
       }
       state.floaters.push(G.createFloater(u.x, u.y - 18, "stormtrooper", "#d4c090"));
-      G.burst(state, u.x, u.y, "#ff9a3a", 14, 100);
+      G.burst(state, u.x, u.y, "#ff9a3a", 20, 140);
+      G.burst(state, u.x, u.y, "#ffe08a", 12, 80);
       return true;
     }
     if (id === "force_pull") {
@@ -7368,8 +7907,9 @@
       var nFan = Math.min(6, picks.length);
       for (var fi = 0; fi < nFan; fi++) {
         var angF = Math.atan2(picks[fi].y - u.y, picks[fi].x - u.x);
-        bolt(state, u, angF, { pierce: true, hitsLeft: 4, enemyBounce: 3, bounceAdd: true, bounceMul: 1, r: 4, speed: 360 });
+        bolt(state, u, angF, { pierce: true, hitsLeft: 4, enemyBounce: 3, bounceAdd: true, bounceMul: 1, r: 4, speed: 360, color: "#ffe0b0", glowShot: true, ricoShot: true });
       }
+      G.burst(state, u.x, u.y, "#ffe0b0", 16, 100);
       return true;
     }
     if (id === "saber_throw") return throwSaber(state, u);
@@ -7439,6 +7979,47 @@
   function circle(ctx, x, y, r) {
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
+
+  function softAura(ctx, x, y, r, rgb, aCore, aMid, edgeA) {
+    if (!(r > 1)) return;
+    var g = ctx.createRadialGradient(x, y, Math.max(2, r * 0.1), x, y, r);
+    g.addColorStop(0, "rgba(" + rgb + "," + (aCore == null ? 0.22 : aCore) + ")");
+    g.addColorStop(0.55, "rgba(" + rgb + "," + (aMid == null ? 0.12 : aMid) + ")");
+    g.addColorStop(0.88, "rgba(" + rgb + "," + ((aMid == null ? 0.12 : aMid) * 0.35) + ")");
+    g.addColorStop(1, "rgba(" + rgb + ",0)");
+    ctx.fillStyle = g;
+    circle(ctx, x, y, r);
+    ctx.fill();
+    softRipple(ctx, x, y, r * 0.985, rgb, edgeA == null ? 0.32 : edgeA, 1.2);
+  }
+
+  function softRipple(ctx, x, y, r, rgb, a, lw) {
+    if (!(r > 2) || !(a > 0.01)) return;
+    ctx.strokeStyle = "rgba(" + rgb + "," + a + ")";
+    ctx.lineWidth = lw == null ? 1.15 : lw;
+    circle(ctx, x, y, r);
+    ctx.stroke();
+  }
+
+  function drawMiniCross(ctx, x, y, s, col, a) {
+    ctx.save();
+    ctx.globalAlpha = a == null ? 1 : a;
+    ctx.fillStyle = col || "#fff8d8";
+    ctx.fillRect(x - s * 0.18, y - s, s * 0.36, s * 2);
+    ctx.fillRect(x - s * 0.72, y - s * 0.28, s * 1.44, s * 0.36);
+    ctx.restore();
+  }
+
+  function drawAuraWaves(ctx, x, y, r, time, rgb, strength, count) {
+    var n = count || 3;
+    var s = strength == null ? 1 : strength;
+    for (var i = 0; i < n; i++) {
+      var phase = ((time * 0.55 + i / n) % 1);
+      var rr = r * (0.22 + phase * 0.78);
+      var a = (1 - phase) * 0.22 * s;
+      softRipple(ctx, x, y, rr, rgb, a, 1.1 + (1 - phase) * 1.4);
+    }
   }
 
   function isoCyl(ctx, r, h, top, side) {
@@ -7680,66 +8261,98 @@
     ctx.strokeStyle = live ? "rgba(168,246,255,0.85)" : "rgba(120,140,160,0.45)";
     ctx.lineWidth = 1;
     ctx.strokeRect(bx - 0.5, by - 0.5, bw + 1, bh + 1);
+    if (live) softAura(ctx, 0, -18, 18 + pulse * 6, fed ? "180, 255, 255" : "120, 220, 255", 0.14 + pulse * 0.08, 0.06, 0);
     if (rk > 0) drawRetireBits(ctx, rk, ["#a8f6ff", "#e8ffff", "#7ad8ff"]);
     ctx.restore();
   }
 
   function drawSmokeVolume(ctx, z, time) {
-    ctx.fillStyle = "rgba(40, 48, 58, 0.28)";
-    circle(ctx, z.x, z.y, z.r * 0.92);
-    ctx.fill();
-    var n = 11;
+    var r = z.r || 80;
+    softAura(ctx, z.x, z.y, r, "52, 60, 72", 0.2, 0.1);
+    softAura(ctx, z.x, z.y + 4, r * 0.82, "78, 88, 102", 0.14, 0.07);
+    var n = 18;
     for (var i = 0; i < n; i++) {
-      var seed = z.x * 0.11 + z.y * 0.07 + i * 1.9;
-      var ang = seed + time * (0.22 + (i % 3) * 0.06);
-      var dist = z.r * (0.12 + (i / n) * 0.72);
+      var seed = z.x * 0.13 + z.y * 0.09 + i * 2.17;
+      var layer = i / n;
+      var ang = seed + time * (0.18 + (i % 4) * 0.05) + layer * 0.8;
+      var dist = r * (0.08 + layer * 0.78 + Math.sin(time * 0.9 + i) * 0.04);
       var px = z.x + Math.cos(ang) * dist;
-      var py = z.y + Math.sin(ang) * dist;
-      var rise = 10 + (i % 5) * 7 + Math.sin(time * 1.6 + i) * 5;
-      var rr = 11 + (i % 5) * 5.5;
-      ctx.fillStyle = "rgba(" + (62 + (i % 3) * 10) + "," + (72 + (i % 2) * 8) + "," + (88 + (i % 4) * 8) + "," + (0.18 + (i % 3) * 0.06) + ")";
+      var py = z.y + Math.sin(ang) * dist * 0.72;
+      var rise = 6 + layer * 28 + Math.sin(time * 1.35 + i * 0.7) * (5 + layer * 6);
+      var rr = 10 + layer * 18 + (i % 5) * 2.2;
+      var grey = 58 + (i % 5) * 12;
+      var a = (0.1 + (1 - layer) * 0.14) * (0.75 + Math.sin(time * 2 + i) * 0.25);
+      ctx.fillStyle = "rgba(" + grey + "," + (grey + 6) + "," + (grey + 14) + "," + a + ")";
       ctx.beginPath();
-      ctx.ellipse(px, py - rise, rr, rr * 0.58, ang * 0.2, 0, Math.PI * 2);
+      ctx.ellipse(px, py - rise, rr * (1.15 + Math.sin(seed) * 0.18), rr * (0.55 + (i % 3) * 0.08), ang * 0.35, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "rgba(210, 218, 228, 0.14)";
+      if (i % 2 === 0) {
+        ctx.fillStyle = "rgba(210, 218, 228, " + (a * 0.45) + ")";
+        ctx.beginPath();
+        ctx.ellipse(px - rr * 0.25, py - rise - rr * 0.2, rr * 0.42, rr * 0.22, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    for (var wisp = 0; wisp < 7; wisp++) {
+      var wa = time * 0.7 + wisp * 1.1;
+      var wr = r * (0.35 + (wisp % 3) * 0.18);
+      var wx = z.x + Math.cos(wa) * wr;
+      var wy = z.y + Math.sin(wa * 0.8) * wr * 0.55 - 18 - (wisp % 4) * 7;
+      ctx.fillStyle = "rgba(168, 178, 190, 0.08)";
       ctx.beginPath();
-      ctx.ellipse(px - 4, py - rise - 5, rr * 0.5, rr * 0.28, 0, 0, Math.PI * 2);
+      ctx.ellipse(wx, wy, 16 + wisp * 2, 7 + wisp, wa * 0.2, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   function drawFireVolume(ctx, z, time, whiteHot) {
+    var r = z.r || 36;
     ctx.save();
     ctx.translate(z.x, z.y);
-    ctx.fillStyle = whiteHot ? "rgba(255, 220, 160, 0.22)" : "rgba(80, 20, 8, 0.35)";
-    circle(ctx, 0, 0, z.r);
-    ctx.fill();
-    var n = 6;
+    softAura(ctx, 0, 0, r * 1.05, whiteHot ? "255, 190, 120" : "255, 90, 30", whiteHot ? 0.2 : 0.18, whiteHot ? 0.1 : 0.09);
+    softAura(ctx, 0, 2, r * 0.72, whiteHot ? "255, 240, 200" : "180, 30, 8", 0.16, 0.08);
+    ctx.globalCompositeOperation = "lighter";
+    var n = whiteHot ? 11 : 9;
     for (var i = 0; i < n; i++) {
-      var a = (Math.PI * 2 * i) / n + time * 0.7;
-      var ox = Math.cos(a) * z.r * 0.28;
-      var oy = Math.sin(a) * z.r * 0.28;
-      var h = z.r * (0.7 + Math.sin(time * 9 + i) * 0.22);
-      var w = 4 + (i % 3);
-      var grd = ctx.createLinearGradient(ox, oy, ox, oy - h);
+      var a = (Math.PI * 2 * i) / n + time * (1.1 + (i % 3) * 0.15);
+      var ox = Math.cos(a) * r * (0.18 + (i % 4) * 0.08);
+      var oy = Math.sin(a) * r * 0.22 + 2;
+      var flick = 0.7 + Math.sin(time * (10 + i * 0.7) + i) * 0.28;
+      var h = r * (0.55 + (i % 3) * 0.18) * flick;
+      var w = 3.2 + (i % 4) * 1.4;
+      var lean = Math.sin(time * 6 + i) * w * 0.45;
+      var grd = ctx.createLinearGradient(ox, oy, ox + lean, oy - h);
       if (whiteHot) {
-        grd.addColorStop(0, "rgba(255, 90, 30, 0.15)");
-        grd.addColorStop(0.4, "rgba(255, 210, 120, 0.7)");
-        grd.addColorStop(1, "rgba(255, 255, 255, 0.9)");
+        grd.addColorStop(0, "rgba(255, 70, 20, 0.05)");
+        grd.addColorStop(0.25, "rgba(255, 140, 40, 0.55)");
+        grd.addColorStop(0.55, "rgba(255, 230, 140, 0.85)");
+        grd.addColorStop(0.82, "rgba(255, 255, 255, 0.95)");
+        grd.addColorStop(1, "rgba(180, 230, 255, 0.35)");
       } else {
-        grd.addColorStop(0, "rgba(180, 30, 10, 0.2)");
-        grd.addColorStop(0.35, "rgba(255, 90, 20, 0.75)");
-        grd.addColorStop(0.75, "rgba(255, 180, 50, 0.85)");
-        grd.addColorStop(1, "rgba(255, 250, 200, 0.7)");
+        grd.addColorStop(0, "rgba(120, 18, 4, 0.05)");
+        grd.addColorStop(0.2, "rgba(220, 40, 10, 0.55)");
+        grd.addColorStop(0.45, "rgba(255, 110, 25, 0.85)");
+        grd.addColorStop(0.72, "rgba(255, 200, 70, 0.9)");
+        grd.addColorStop(1, "rgba(255, 250, 210, 0.55)");
       }
       ctx.fillStyle = grd;
       ctx.beginPath();
       ctx.moveTo(ox - w, oy);
-      ctx.quadraticCurveTo(ox - w * 0.4, oy - h * 0.55, ox, oy - h);
-      ctx.quadraticCurveTo(ox + w * 0.4, oy - h * 0.55, ox + w, oy);
+      ctx.quadraticCurveTo(ox - w * 0.55 + lean * 0.4, oy - h * 0.45, ox + lean, oy - h);
+      ctx.quadraticCurveTo(ox + w * 0.55 + lean * 0.4, oy - h * 0.45, ox + w, oy);
       ctx.closePath();
       ctx.fill();
     }
+    for (var e = 0; e < 8; e++) {
+      var ea = time * (2.4 + e * 0.2) + e * 1.7;
+      var er = r * (0.15 + ((e * 0.17 + time * 0.35) % 0.7));
+      var eh = -((e * 0.21 + time * 1.4) % 1) * r * 1.1;
+      ctx.fillStyle = whiteHot ? "rgba(255,255,255,0.55)" : "rgba(255, 220, 120, 0.5)";
+      ctx.beginPath();
+      ctx.arc(Math.cos(ea) * er, eh, 1.2 + (e % 3) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
     ctx.restore();
   }
 
@@ -7897,14 +8510,9 @@
 
   function drawBanner3d(ctx, z, time) {
     ctx.save();
+    softAura(ctx, z.x, z.y, z.r, "232, 208, 128", 0.16, 0.08, 0.38);
+    drawAuraWaves(ctx, z.x, z.y, z.r, time, "255, 220, 120", 0.7, 3);
     ctx.translate(z.x, z.y);
-    ctx.fillStyle = "rgba(232, 208, 128, 0.12)";
-    circle(ctx, 0, 0, z.r);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(255, 210, 74, 0.8)";
-    ctx.lineWidth = 2.4;
-    circle(ctx, 0, 0, z.r);
-    ctx.stroke();
     groundShadow(ctx, 8, 3.4, 0.4);
     isoCyl(ctx, 2.2, 34, "#c45a2a", "#7a3010");
     var flap = Math.sin(time * 4) * 3;
@@ -8285,34 +8893,83 @@
     ctx.restore();
   }
 
+  function drawDetailedScalpel(ctx, variant) {
+    var len = 11 + (variant % 3) * 1.6;
+    var curve = (variant % 2) ? 1 : -1;
+    ctx.fillStyle = "#2a3038";
+    ctx.fillRect(-1.6, 5, 3.2, 7 + (variant % 3));
+    ctx.fillStyle = variant % 3 === 0 ? "#8a1a1a" : (variant % 3 === 1 ? "#c45a5a" : "#5a1018");
+    ctx.fillRect(-1.8, 4.2, 3.6, 3.2);
+    ctx.fillStyle = "#f4f6f8";
+    ctx.beginPath();
+    ctx.moveTo(0, -len);
+    ctx.quadraticCurveTo(2.8 * curve, -len * 0.35, 2.4, 5);
+    ctx.lineTo(-2.2, 5);
+    ctx.quadraticCurveTo(-1.2 * curve, -len * 0.25, 0, -len);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(0.4 * curve, -len * 0.75);
+    ctx.quadraticCurveTo(1.6 * curve, -len * 0.2, 1.4, 3.5);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(180, 30, 40, 0.35)";
+    ctx.beginPath();
+    ctx.ellipse(0.6 * curve, -2, 1.1, 2.4, 0.2 * curve, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   function drawScalpelRain(ctx, fx) {
     var progress = 1 - Math.max(0, fx.t) / (fx.max || 0.55);
     var fade = progress < 0.55 ? 1 : Math.max(0, 1 - (progress - 0.55) / 0.45);
+    var r = fx.r || 96;
     ctx.save();
+    softAura(ctx, fx.x, fx.y, r, "255, 180, 180", 0.14 * fade, 0.07 * fade);
     ctx.translate(fx.x, fx.y);
-    ctx.globalAlpha = fade * 0.22;
-    ctx.fillStyle = "#ffd0d0";
+    var boxY = -58 + progress * 70;
+    var open = Math.min(1, Math.max(0, (progress - 0.18) / 0.35));
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.translate(0, boxY);
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
     ctx.beginPath();
-    ctx.arc(0, 0, fx.r || 96, 0, Math.PI * 2);
+    ctx.ellipse(0, 10, 16, 5, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = "#c48a3a";
+    ctx.fillRect(-14, -8, 28, 16);
+    ctx.fillStyle = "#8a5a22";
+    ctx.fillRect(-14, -8, 28, 3);
+    ctx.strokeStyle = "#6a3a18";
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(-14, -8, 28, 16);
+    ctx.beginPath();
+    ctx.moveTo(-14, 0);
+    ctx.lineTo(14, 0);
+    ctx.stroke();
+    if (open > 0.02) {
+      ctx.save();
+      ctx.translate(0, -8);
+      ctx.rotate(-open * 1.15);
+      ctx.fillStyle = "#e0a85a";
+      ctx.fillRect(-14, -3, 28, 6);
+      ctx.strokeStyle = "#6a3a18";
+      ctx.strokeRect(-14, -3, 28, 6);
+      ctx.restore();
+    }
+    ctx.restore();
     ctx.globalAlpha = fade;
     var i;
-    for (i = 0; i < 14; i++) {
-      var a = i * 2.1;
-      var dist = (fx.r || 96) * (0.15 + (i % 5) * 0.16);
-      var drop = -40 + progress * 70 + (i % 4) * 6;
+    for (i = 0; i < 16; i++) {
+      var a = i * 2.05 + 0.4;
+      var dist = r * (0.12 + (i % 6) * 0.13);
+      var spill = Math.max(0, progress - 0.22);
+      var drop = boxY + 8 + spill * (48 + (i % 5) * 10) + (i % 4) * 3;
+      var spread = spill * dist;
       ctx.save();
-      ctx.translate(Math.cos(a) * dist, Math.sin(a) * dist * 0.55 + drop);
-      ctx.rotate(0.7 + i * 0.15);
-      ctx.fillStyle = i % 2 ? "#ffffff" : "#ffd0d0";
-      ctx.beginPath();
-      ctx.moveTo(0, -9);
-      ctx.lineTo(2.2, 6);
-      ctx.lineTo(-2.2, 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#c45a5a";
-      ctx.fillRect(-1.4, 6, 2.8, 4);
+      ctx.translate(Math.cos(a) * spread, Math.sin(a) * spread * 0.55 + drop);
+      ctx.rotate(0.55 + i * 0.19 + spill * 0.8);
+      drawDetailedScalpel(ctx, i);
       ctx.restore();
     }
     ctx.restore();
@@ -8320,14 +8977,33 @@
 
   function drawAnchor3d(ctx, z) {
     var sc = Math.max(1, (z.r || 88) / 88);
+    var time = (z.max || 10) - (z.t || 0);
+    softAura(ctx, z.x, z.y, z.r, "255, 233, 160", 0.16, 0.08, 0.4);
+    softAura(ctx, z.x, z.y, z.r * 0.7, "255, 248, 210", 0.1, 0.05, 0);
+    drawAuraWaves(ctx, z.x, z.y, z.r, time * 0.9, "255, 220, 140", 0.95, 4);
+    for (var i = 0; i < 8; i++) {
+      var life = ((time * 0.55 + i * 0.17) % 1);
+      var rise = life * (z.r * 0.55);
+      var ang = i * 0.9 + time * 0.35;
+      var dist = z.r * (0.18 + (i % 4) * 0.14);
+      var ax = z.x + Math.cos(ang) * dist;
+      var ay = z.y + Math.sin(ang) * dist * 0.7 - rise;
+      var fade = life < 0.15 ? life / 0.15 : (life > 0.7 ? (1 - life) / 0.3 : 1);
+      if (i % 3 === 0) {
+        ctx.save();
+        ctx.globalAlpha = fade * 0.45;
+        ctx.strokeStyle = "rgba(255, 240, 180, 0.7)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(ax, ay, 3.5 + life * 2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        drawMiniCross(ctx, ax, ay, 3.2 + (i % 2), "#fff8d8", fade * 0.55);
+      }
+    }
     ctx.save();
     ctx.translate(z.x, z.y);
-    ctx.strokeStyle = "rgba(255, 233, 160, 0.72)";
-    ctx.lineWidth = 2;
-    circle(ctx, 0, 0, z.r);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(255, 233, 160, 0.08)";
-    ctx.fill();
     ctx.scale(sc, sc);
     groundShadow(ctx, 9, 3.6, 0.4);
     isoCyl(ctx, 4.5, 8, "#c8b070", "#6a5830");
@@ -8995,15 +9671,9 @@
         ctx.fill();
       } else if (z.kind === "heal") {
         var tox = !!z.toxin;
-        ctx.fillStyle = tox ? "rgba(40, 180, 110, 0.2)" : "rgba(80, 255, 140, 0.16)";
-        circle(ctx, z.x, z.y, z.r);
-        ctx.fill();
-        ctx.strokeStyle = tox ? "rgba(80, 220, 140, 0.45)" : "rgba(120, 255, 170, 0.35)";
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash(tox ? [5, 4] : []);
-        circle(ctx, z.x, z.y, z.r);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        var ht = state.time || 0;
+        softAura(ctx, z.x, z.y, z.r, tox ? "40, 180, 110" : "100, 255, 170", tox ? 0.18 : 0.2, tox ? 0.09 : 0.1, tox ? 0.34 : 0.36);
+        drawAuraWaves(ctx, z.x, z.y, z.r, ht + (z.x || 0) * 0.01, tox ? "90, 230, 160" : "140, 255, 190", 0.85, 3);
         ctx.save();
         ctx.translate(z.x, z.y);
         groundShadow(ctx, 8, 3.2, 0.3);
@@ -9024,17 +9694,30 @@
       } else if (z.kind === "cmd_aura") {
         var pulse = 0.5 + 0.5 * Math.sin((z.max - z.t) * 5);
         var war = !!(z.dmg || z.fire);
-        ctx.fillStyle = war
-          ? "rgba(255, 180, 60, " + (0.08 + pulse * 0.08) + ")"
-          : "rgba(80, 255, 160, " + (0.08 + pulse * 0.07) + ")";
-        circle(ctx, z.x, z.y, z.r);
-        ctx.fill();
-        ctx.strokeStyle = war
-          ? "rgba(255, 210, 74, " + (0.45 + pulse * 0.4) + ")"
-          : "rgba(160, 255, 200, " + (0.4 + pulse * 0.4) + ")";
-        ctx.lineWidth = 2.2;
-        circle(ctx, z.x, z.y, z.r);
-        ctx.stroke();
+        var ct = state.time || 0;
+        if (war) {
+          softAura(ctx, z.x, z.y, z.r, "255, 150, 40", 0.16 + pulse * 0.1, 0.08 + pulse * 0.06, 0.4 + pulse * 0.15);
+          softAura(ctx, z.x, z.y, z.r * 0.55, "255, 220, 90", 0.18 + pulse * 0.12, 0.08, 0);
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          for (var wr = 0; wr < 5; wr++) {
+            var wp = ((ct * (1.4 + wr * 0.25) + wr * 0.2) % 1);
+            softRipple(ctx, z.x, z.y, z.r * (0.2 + wp * 0.85), "255, 200, 80", (1 - wp) * (0.28 + pulse * 0.2), 2.2 - wp);
+          }
+          for (var spark = 0; spark < 10; spark++) {
+            var sa = ct * 3.2 + spark * 0.63;
+            var sr = z.r * (0.35 + ((spark * 0.17 + ct) % 0.65));
+            ctx.fillStyle = "rgba(255, 240, 180, " + (0.25 + pulse * 0.35) + ")";
+            ctx.beginPath();
+            ctx.arc(z.x + Math.cos(sa) * sr, z.y + Math.sin(sa) * sr * 0.85, 1.6 + (spark % 3) * 0.7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        } else {
+          softAura(ctx, z.x, z.y, z.r, "90, 255, 170", 0.16 + pulse * 0.08, 0.08 + pulse * 0.05, 0.38 + pulse * 0.12);
+          softAura(ctx, z.x, z.y, z.r * 0.62, "180, 255, 210", 0.12 + pulse * 0.08, 0.06, 0);
+          drawAuraWaves(ctx, z.x, z.y, z.r, ct * 1.1, "140, 255, 200", 0.9 + pulse * 0.35, 4);
+        }
         ctx.save();
         ctx.translate(z.x, z.y);
         groundShadow(ctx, 7, 3, 0.32);
@@ -9049,12 +9732,8 @@
       } else if (z.kind === "smoke") {
         drawSmokeVolume(ctx, z, state.time || 0);
       } else if (z.kind === "spot" || z.kind === "obsmark") {
-        ctx.strokeStyle = "rgba(128, 224, 255, 0.8)";
-        ctx.lineWidth = 2;
-        circle(ctx, z.x, z.y, z.r);
-        ctx.stroke();
-        ctx.fillStyle = "rgba(128, 224, 255, 0.08)";
-        ctx.fill();
+        softAura(ctx, z.x, z.y, z.r, "128, 224, 255", 0.16, 0.08, 0.4);
+        drawAuraWaves(ctx, z.x, z.y, z.r, state.time || 0, "160, 230, 255", 0.6, 2);
         ctx.save();
         ctx.translate(z.x, z.y);
         groundShadow(ctx, 5, 2.2, 0.3);
@@ -9083,14 +9762,9 @@
       } else if (z.kind === "blackhole") {
         drawBlackHole(ctx, z, state.time || 0);
       } else if (z.kind === "bubble") {
+        softAura(ctx, z.x, z.y, z.r, "154, 212, 255", 0.16, 0.08, 0.36);
         ctx.save();
         ctx.translate(z.x, z.y);
-        ctx.fillStyle = "rgba(154, 212, 255, 0.12)";
-        circle(ctx, 0, 0, z.r);
-        ctx.fill();
-        ctx.strokeStyle = "rgba(200, 240, 255, 0.75)";
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
         isoCyl(ctx, 5, 10, "rgba(220, 245, 255, 0.55)", "rgba(120, 180, 220, 0.4)");
         ctx.restore();
       } else if (z.kind === "colo_wall") {
@@ -9610,16 +10284,38 @@
     drawSupport(ctx, state);
 
     if (state.hook) {
-      ctx.strokeStyle = "#7cffb0";
-      ctx.lineWidth = 2;
+      var hx0 = state.squad.x;
+      var hy0 = state.squad.y;
+      var hx1 = state.hook.x;
+      var hy1 = state.hook.y;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = "rgba(124, 255, 176, 0.35)";
+      ctx.lineWidth = 6;
+      ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(state.squad.x, state.squad.y);
-      ctx.lineTo(state.hook.x, state.hook.y);
+      ctx.moveTo(hx0, hy0);
+      ctx.lineTo(hx1, hy1);
       ctx.stroke();
-      ctx.fillStyle = "#b8ffd4";
+      ctx.strokeStyle = "#7cffb0";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(state.hook.x, state.hook.y, 4, 0, Math.PI * 2);
+      ctx.moveTo(hx0, hy0);
+      ctx.lineTo(hx1, hy1);
+      ctx.stroke();
+      softAura(ctx, hx1, hy1, 14, "124, 255, 176", 0.28, 0.12, 0);
+      ctx.fillStyle = "#e8ffe8";
+      ctx.beginPath();
+      ctx.arc(hx1, hy1, 3.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = "#7cffb0";
+      ctx.beginPath();
+      ctx.moveTo(hx1 + 6, hy1);
+      ctx.lineTo(hx1 - 3, hy1 - 4);
+      ctx.lineTo(hx1 - 3, hy1 + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
     for (i = 0; i < state.drones.length; i++) {
@@ -9627,13 +10323,33 @@
       var spec = dr.spec || droneSpec(dr.from);
       var col = spec.color || "#7af0ff";
       var sz = spec.size || 5;
+      var dtime = state.time || 0;
+      var rotor = dtime * 18 + i * 1.7;
       ctx.save();
       ctx.translate(dr.x, dr.y);
       ctx.fillStyle = "rgba(0,0,0,0.28)";
       ctx.beginPath();
       ctx.ellipse(1, sz * 1.1, sz * 0.9, sz * 0.35, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = "rgba(200, 255, 255, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-sz * 1.4, 0);
+      ctx.lineTo(sz * 1.4, 0);
+      ctx.moveTo(0, -sz * 1.1);
+      ctx.lineTo(0, sz * 1.1);
+      ctx.stroke();
+      ctx.save();
+      ctx.rotate(rotor);
+      ctx.strokeStyle = "rgba(232, 255, 255, 0.55)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-sz * 1.55, 0);
+      ctx.lineTo(sz * 1.55, 0);
+      ctx.stroke();
+      ctx.restore();
       if (spec.fat) {
+        softAura(ctx, 0, 0, sz + 6, "122, 240, 255", 0.16, 0.08, 0);
         ctx.fillStyle = "#3a6a68";
         ctx.beginPath();
         ctx.ellipse(0, 2, sz * 0.95, sz * 0.62, 0, 0, Math.PI * 2);
@@ -9652,9 +10368,14 @@
         ctx.arc(0, 0, sz + 3, 0, Math.PI * 2);
         ctx.stroke();
       } else {
+        softAura(ctx, 0, 0, sz + 4, "122, 240, 255", 0.14, 0.07, 0);
         ctx.fillStyle = col;
         ctx.beginPath();
         ctx.arc(0, 0, sz, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#e8ffff";
+        ctx.beginPath();
+        ctx.arc(-sz * 0.25, -sz * 0.2, sz * 0.28, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = "#e8ffff";
         ctx.lineWidth = 1.2;
@@ -9702,6 +10423,37 @@
         ctx.fillRect(mn.x - 10, mn.y - mn.size - 8, 20, 3);
         ctx.fillStyle = "#7cffb0";
         ctx.fillRect(mn.x - 10, mn.y - mn.size - 8, 20 * (mn.hp / mn.maxHp), 3);
+      } else if (mn.kind === "ghost_decoy") {
+        var gdLife = Math.max(0.2, Math.min(1, (mn.t || 0) / 2));
+        var gdPulse = 0.45 + Math.sin((state.time || 0) * 7) * 0.15;
+        softAura(ctx, mn.x, mn.y, mn.size + 10, "160, 144, 255", 0.16 * gdLife, 0.07 * gdLife, 0.28 * gdLife);
+        ctx.globalAlpha = (0.35 + gdPulse * 0.25) * gdLife;
+        ctx.fillStyle = "#a090ff";
+        ctx.beginPath();
+        ctx.ellipse(mn.x, mn.y, mn.size * 0.9, mn.size * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.55 * gdLife;
+        ctx.strokeStyle = "#e8d8ff";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(mn.x, mn.y, mn.size + 3 + Math.sin((state.time || 0) * 5) * 2, mn.size * 0.85 + 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (mn.kind === "ghost_echo") {
+        var gePulse = 0.5 + Math.sin((state.time || 0) * 9 + mn.x) * 0.2;
+        softAura(ctx, mn.x, mn.y, mn.size + 8, "200, 180, 255", 0.2 * gePulse, 0.08 * gePulse, 0);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = 0.55 + gePulse * 0.25;
+        ctx.fillStyle = "#c8b0ff";
+        ctx.beginPath();
+        ctx.arc(mn.x, mn.y, mn.size * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f0ecff";
+        ctx.beginPath();
+        ctx.arc(mn.x - 2, mn.y - 2, mn.size * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.globalAlpha = 1;
       } else {
         ctx.fillStyle = "#9ad4ff";
         ctx.beginPath();
@@ -9774,10 +10526,71 @@
       ctx.restore();
     }
 
+    if (state.possess && (state.possess.t || 0) > 0) {
+      var possTgt = null;
+      for (var pi = 0; pi < state.enemies.length; pi++) {
+        if (state.enemies[pi].id === state.possess.id && state.enemies[pi].hp > 0) {
+          possTgt = state.enemies[pi];
+          break;
+        }
+      }
+      var possOwner = null;
+      for (var po = 0; po < state.units.length; po++) {
+        var pu = state.units[po];
+        if (pu.hp <= 0 || pu.kind !== "fantasma" || pu.stowed) continue;
+        if (state.possess.ownerId && pu.id === state.possess.ownerId) {
+          possOwner = pu;
+          break;
+        }
+        if (!possOwner) possOwner = pu;
+      }
+      if (possTgt) {
+        var possK = Math.max(0.25, Math.min(1, state.possess.t / (state.possess.max || 4)));
+        var possPulse = 0.55 + Math.sin((state.time || 0) * 8) * 0.2;
+        softAura(ctx, possTgt.x, possTgt.y, (possTgt.def.size || 12) + 14, "160, 144, 255", 0.14 * possK, 0.06 * possK, 0.28 * possK);
+        ctx.save();
+        ctx.strokeStyle = "rgba(200, 176, 255, " + (0.45 + possPulse * 0.35) * possK + ")";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(possTgt.x, possTgt.y, (possTgt.def.size || 12) + 8 + Math.sin((state.time || 0) * 6) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (possOwner) {
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = "rgba(168, 144, 255, " + (0.35 + possPulse * 0.25) * possK + ")";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(possOwner.x, possOwner.y);
+          ctx.lineTo(possTgt.x, possTgt.y);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(232, 216, 255, " + (0.2 + possPulse * 0.15) * possK + ")";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(possOwner.x, possOwner.y);
+          ctx.lineTo(possTgt.x, possTgt.y);
+          ctx.stroke();
+          softAura(ctx, possOwner.x, possOwner.y, 16, "160, 144, 255", 0.12 * possK, 0.05 * possK, 0);
+        }
+        ctx.restore();
+      }
+    }
+
+    if (state.echoBursts && state.echoBursts.length) {
+      for (var ebi = 0; ebi < state.echoBursts.length; ebi++) {
+        var ebfx = state.echoBursts[ebi];
+        var ebk = Math.max(0, ebfx.t) / (ebfx.max || 0.4);
+        softAura(ctx, ebfx.x, ebfx.y, 16 + (1 - ebk) * 10, "160, 144, 255", 0.18 * ebk, 0.08 * ebk, 0.25 * ebk);
+        softRipple(ctx, ebfx.x, ebfx.y, 12 + (1 - ebk) * 18, "200, 180, 255", 0.3 * ebk, 1.5);
+      }
+    }
+
     if (state.phaseOn) {
       ctx.fillStyle = "rgba(160, 144, 255, 0.08)";
       var pb2 = G.playfield(state);
       ctx.fillRect(pb2.x0, pb2.y0, pb2.x1 - pb2.x0, pb2.y1 - pb2.y0);
+      softAura(ctx, state.squad.x, state.squad.y, 42 + Math.sin((state.time || 0) * 6) * 6, "160, 144, 255", 0.18, 0.08, 0.3);
+      softRipple(ctx, state.squad.x, state.squad.y, 28 + ((state.time || 0) * 40) % 36, "200, 180, 255", 0.22, 1.4);
     }
 
     var atm = lead(state, "anti_material");
@@ -9871,19 +10684,64 @@
           drawScalpelRain(ctx, fx);
           continue;
         }
-        if (fx.psychSlam) {
-          var pk = Math.max(0, fx.t) / (fx.max || 0.55);
-          var pr = (fx.r || 96) * (0.55 + (1 - pk) * 0.55);
+        if (fx.kitBurst) {
+          var kk = Math.max(0, fx.t) / (fx.max || 0.45);
+          softAura(ctx, fx.x, fx.y, (fx.r || 54) * (0.7 + (1 - kk) * 0.5), "124, 255, 176", 0.22 * kk, 0.1 * kk, 0.35 * kk);
+          drawAuraWaves(ctx, fx.x, fx.y, fx.r || 54, 1 - kk, "160, 255, 200", 0.9 * kk, 3);
+          for (var kc = 0; kc < 4; kc++) {
+            var ka = (1 - kk) * 3 + kc * 1.6;
+            var kr = (fx.r || 54) * (0.25 + (1 - kk) * 0.35);
+            drawMiniCross(ctx, fx.x + Math.cos(ka) * kr, fx.y + Math.sin(ka) * kr - 4, 3.5, "#e8ffe8", kk * 0.7);
+          }
+          continue;
+        }
+        if (fx.spearTrail) {
+          var stk = Math.max(0, fx.t) / (fx.max || 0.22);
+          softAura(ctx, fx.x, fx.y, (fx.r || 10) * (0.6 + (1 - stk) * 0.8), "255, 154, 58", 0.22 * stk, 0.1 * stk, 0);
+          continue;
+        }
+        if (fx.possessPulse) {
+          var ppk = Math.max(0, fx.t) / (fx.max || 0.18);
           ctx.save();
-          ctx.strokeStyle = "rgba(176,140,255," + (0.35 + pk * 0.45) + ")";
-          ctx.lineWidth = 3;
+          ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = "rgba(200, 176, 255, " + (0.55 * ppk) + ")";
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
-          ctx.arc(fx.x, fx.y, pr, 0, Math.PI * 2);
+          ctx.moveTo(fx.x0, fx.y0);
+          ctx.lineTo(fx.x1, fx.y1);
           ctx.stroke();
-          ctx.fillStyle = "rgba(240,232,255," + (0.12 * pk) + ")";
-          ctx.beginPath();
-          ctx.arc(fx.x, fx.y, pr * 0.7, 0, Math.PI * 2);
-          ctx.fill();
+          softAura(ctx, fx.x1, fx.y1, 12 + (1 - ppk) * 8, "200, 180, 255", 0.22 * ppk, 0.08 * ppk, 0);
+          ctx.restore();
+          continue;
+        }
+        if (fx.hauntPoof) {
+          var hpk = Math.max(0, fx.t) / (fx.max || 0.35);
+          var hpr = (fx.r || 36) * (0.55 + (1 - hpk) * 0.7);
+          softAura(ctx, fx.x, fx.y, hpr, "160, 144, 255", 0.24 * hpk, 0.1 * hpk, 0.3 * hpk);
+          softAura(ctx, fx.x, fx.y, hpr * 0.45, "232, 216, 255", 0.2 * hpk, 0.08 * hpk, 0);
+          softRipple(ctx, fx.x, fx.y, hpr * (0.7 + (1 - hpk) * 0.4), "200, 180, 255", 0.28 * hpk, 1.6);
+          continue;
+        }
+        if (fx.psychSlam) {
+          var pk = Math.max(0, fx.t) / (fx.max || 0.72);
+          var progress = 1 - pk;
+          var pr = (fx.r || 96) * (0.45 + progress * 0.7);
+          ctx.save();
+          softAura(ctx, fx.x, fx.y, pr, "160, 120, 255", 0.22 * pk, 0.1 * pk);
+          softAura(ctx, fx.x, fx.y, pr * 0.55, "230, 210, 255", 0.18 * pk, 0.08 * pk);
+          ctx.globalCompositeOperation = "lighter";
+          for (var ring = 0; ring < 4; ring++) {
+            var rr = pr * (0.35 + ring * 0.2) * (0.7 + progress * 0.4);
+            softRipple(ctx, fx.x, fx.y, rr, ring % 2 ? "240, 232, 255" : "176, 140, 255", pk * (0.35 - ring * 0.06), 2.4 - ring * 0.35);
+          }
+          for (var orb = 0; orb < 10; orb++) {
+            var oa = progress * 4 + orb * 0.7;
+            var od = pr * (0.25 + (orb % 4) * 0.12);
+            ctx.fillStyle = "rgba(210, 180, 255, " + (0.35 * pk) + ")";
+            ctx.beginPath();
+            ctx.arc(fx.x + Math.cos(oa) * od, fx.y + Math.sin(oa) * od - 4, 2 + (orb % 3), 0, Math.PI * 2);
+            ctx.fill();
+          }
           ctx.restore();
           continue;
         }
@@ -11147,6 +12005,7 @@
     onEnemyKilled: onEnemyKilled,
     spawnCluster: spawnCluster,
     tryBastion: tryBastion,
+    tryVulto: tryVulto,
     selectedUnit: selectedUnit,
     selectedId: selectedId,
     meltCone: meltCone,

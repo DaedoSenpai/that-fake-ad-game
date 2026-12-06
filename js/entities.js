@@ -971,7 +971,7 @@
       fake: !!opt.fake,
       boomR: opt.boomR || 0,
       hitIds: {},
-      hitsLeft: opt.hitsLeft || 1,
+      hitsLeft: opt.hitsLeft != null ? opt.hitsLeft : 1,
       wallBounce: opt.wallBounce || 0,
       bounceMul: opt.bounceMul || 3,
       eraseShots: !!opt.eraseShots,
@@ -1429,6 +1429,46 @@
     var fallT = u.fallT || 0;
     var falling = !!(u.commander && fallT > 0 && !(u.ashT > 0.15));
     var pose = falling ? commanderFallPose(fallT) : null;
+    if (u.parachute && lift > 8) {
+      var drop = u.parachute;
+      var vehicle = !!drop.vehicle;
+      var sway = Math.sin((drop.t || 0) * 4.2) * (vehicle ? 5 : 8);
+      ctx.save();
+      ctx.translate(u.x, u.y);
+      ctx.fillStyle = "rgba(0,0,0," + Math.max(0.08, 0.28 - lift * 0.001) + ")";
+      ctx.beginPath();
+      ctx.ellipse(0, 4, (vehicle ? 16 : 10) + lift * 0.03, 4 + lift * 0.015, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.translate(sway * 0.2, -lift);
+      ctx.save();
+      ctx.translate(0, vehicle ? -42 : -36);
+      ctx.fillStyle = "rgba(154, 212, 255, 0.92)";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, vehicle ? 28 : 20, vehicle ? 12 : 9, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(-8, -2, 7, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(40, 50, 70, 0.55)";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-18, 2);
+      ctx.lineTo(vehicle ? -8 : -4, 28);
+      ctx.moveTo(18, 2);
+      ctx.lineTo(vehicle ? 8 : 4, 28);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, 28);
+      if (vehicle) {
+        ctx.moveTo(-10, 2);
+        ctx.lineTo(-2, 28);
+        ctx.moveTo(10, 2);
+        ctx.lineTo(2, 28);
+      }
+      ctx.stroke();
+      ctx.restore();
+      ctx.restore();
+    }
     if (u.commander && (u.ashT || 0) > 0.78) {
       ctx.save();
       ctx.translate(u.x, u.y + 6);
@@ -1977,6 +2017,37 @@
         ctx.globalAlpha = 0.55 + Math.sin(timeN * 5) * 0.12;
         oval(ctx, 0, 0, s * 0.85, s * 0.75, "rgba(160,144,255,0.25)");
         ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = "lighter";
+        oval(ctx, s * 0.12, -s * 0.18, s * 0.22, s * 0.18, "rgba(200,180,255," + (0.25 + Math.sin(timeN * 6) * 0.15) + ")");
+        ctx.globalCompositeOperation = "source-over";
+      }
+      if (kind === "infiltrador" || kind === "assassino") {
+        ctx.globalAlpha = 0.35 + Math.sin(timeN * 4 + idOff) * 0.1;
+        ctx.fillStyle = kind === "assassino" ? "rgba(180,140,255,0.35)" : "rgba(160,170,200,0.3)";
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.15, -s * 0.4);
+        ctx.quadraticCurveTo(-s * 1.05, 0, -s * 0.15, s * 0.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      if (kind === "fora_da_lei" && ((u.doubleGunT || 0) > 0 || (u.doubleFx || 0) > 0)) {
+        ctx.globalCompositeOperation = "lighter";
+        oval(ctx, s * 0.55, -2, 5, 5, "rgba(255,160,80,0.45)");
+        oval(ctx, s * 0.55, 5, 4, 4, "rgba(255,200,120,0.4)");
+        ctx.globalCompositeOperation = "source-over";
+      }
+      if (kind === "revolver") {
+        ctx.globalCompositeOperation = "lighter";
+        oval(ctx, s * 0.7, -2, 3.5, 3.5, "rgba(255,220,160,0.4)");
+        ctx.globalCompositeOperation = "source-over";
+      }
+      if ((u.pilantraT || 0) > 0) {
+        ctx.strokeStyle = "rgba(200, 106, 58, " + (0.35 + Math.sin(timeN * 8) * 0.2) + ")";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, s + 8 + Math.sin(timeN * 6) * 2, 0, Math.PI * 2);
+        ctx.stroke();
       }
       if (kind === "ceifador" || role === "reaper") {
         var L = u.leap;
@@ -2041,9 +2112,16 @@
       }
       if (role === "psychic" || kind === "psiquico") {
         ctx.globalCompositeOperation = "lighter";
-        oval(ctx, -s * 0.35, -s * 0.55, s * 0.22, s * 0.18, "rgba(176,140,255,0.55)");
+        var psiPulse = 0.45 + Math.sin(timeN * 5 + idOff) * 0.25;
+        oval(ctx, -s * 0.35, -s * 0.55, s * 0.28, s * 0.22, "rgba(176,140,255," + (0.35 + psiPulse * 0.35) + ")");
+        oval(ctx, -s * 0.35, -s * 0.55, s * 0.14, s * 0.12, "rgba(240,232,255," + (0.5 + psiPulse * 0.4) + ")");
+        ctx.strokeStyle = "rgba(200, 170, 255, " + (0.25 + psiPulse * 0.35) + ")";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(-s * 0.35, -s * 0.55, s * 0.34 + Math.sin(timeN * 7) * 1.5, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.globalCompositeOperation = "source-over";
-        oval(ctx, -s * 0.35, -s * 0.55, s * 0.1, s * 0.08, "#f0e8ff");
+        oval(ctx, -s * 0.35, -s * 0.55, s * 0.08, s * 0.07, "#ffffff");
       }
       if ((role === "jedi" || kind === "jedi" || kind === "mestre") && !u.saberGone) {
         var Lsab = u.leap;
@@ -2105,12 +2183,43 @@
         ctx.fill();
       } else {
         barrel(ctx, s * 0.28, -2, gunLen, gunTh, role === "chosen" || kind === "escolhido" ? "#3a2a18" : "#121828");
+        if (role === "sniper" || role === "observer" || kind === "sniper" || kind === "anti_material") {
+          fillRound(ctx, s * 0.28 + gunLen * 0.35, -4.6, gunLen * 0.42, 2.2, 1, "#2a3548");
+          oval(ctx, s * 0.28 + gunLen * 0.55, -5.8, 2.4, 2.4, acc);
+        }
+        if (role === "mg" || kind === "metralhador" || kind === "giratoria") {
+          fillRound(ctx, s * 0.2, -5.5, gunLen * 0.55, 3.2, 1.2, "#1a2434");
+          fillRound(ctx, s * 0.2, 1.5, gunLen * 0.55, 3.2, 1.2, "#1a2434");
+          if (kind === "giratoria") {
+            ctx.save();
+            ctx.translate(s * 0.28 + gunLen * 0.35, -2);
+            ctx.rotate(timeN * 10);
+            ctx.strokeStyle = "rgba(158, 196, 255, 0.65)";
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(-4, 0);
+            ctx.lineTo(4, 0);
+            ctx.moveTo(0, -4);
+            ctx.lineTo(0, 4);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
         if (role === "dual" || role === "outlaw") barrel(ctx, s * 0.28, 4, gunLen * 0.85, 3.2, "#121828");
         if (role === "chosen" || kind === "escolhido") {
+          ctx.globalCompositeOperation = "lighter";
+          oval(ctx, s * 0.28 + gunLen, -2, 4.2, 4.2, "rgba(255,210,74,0.55)");
+          ctx.globalCompositeOperation = "source-over";
           oval(ctx, s * 0.28 + gunLen, -2, 3.2, 3.2, "#ffd24a");
         }
         if (role === "psychic" || kind === "psiquico") {
+          ctx.globalCompositeOperation = "lighter";
+          oval(ctx, s * 0.28 + gunLen * 0.92, -2, 4.5, 4.5, "rgba(200,160,255,0.5)");
+          ctx.globalCompositeOperation = "source-over";
           oval(ctx, s * 0.28 + gunLen * 0.92, -2, 3.5, 3.5, "#c8a0ff");
+        }
+        if (role === "rifle" || kind === "fuzileiro" || kind === "recruta") {
+          fillRound(ctx, s * 0.42, -0.2, 4.5, 3.4, 1, "#2a3548");
         }
       }
       }
@@ -2164,18 +2273,126 @@
     time = time || 0;
     var s = u.def.size;
     if (u.marked > 0) {
+      var pulse = 0.55 + Math.sin(time * 10) * 0.35;
       ctx.save();
-      ctx.strokeStyle = "#ffe08a";
+      ctx.globalCompositeOperation = "lighter";
+      var mg = ctx.createRadialGradient(u.x, u.y, 2, u.x, u.y, s + 18);
+      mg.addColorStop(0, "rgba(255, 224, 138, " + (0.18 * pulse) + ")");
+      mg.addColorStop(1, "rgba(255, 224, 138, 0)");
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(u.x, u.y, s + 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 224, 138, " + (0.55 + pulse * 0.35) + ")";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(u.x, u.y, s + 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(u.x - 6, u.y - s - 16);
+      ctx.lineTo(u.x, u.y - s - 6);
+      ctx.lineTo(u.x + 6, u.y - s - 16);
+      ctx.closePath();
+      ctx.fillStyle = "#ffe08a";
+      ctx.fill();
+      ctx.restore();
+    }
+    if ((u.suppressFx || 0) > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      var sp = 0.5 + Math.sin(time * 12) * 0.3;
+      ctx.strokeStyle = "rgba(74, 163, 255, " + (0.25 + sp * 0.35) + ")";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(u.x, u.y, s + 14 + Math.sin(time * 8) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((u.focusFx || 0) > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      var fp = 0.5 + Math.sin(time * 14) * 0.35;
+      var fang = u.rot || 0;
+      ctx.strokeStyle = "rgba(47, 125, 255, " + (0.3 + fp * 0.4) + ")";
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(u.x + Math.cos(fang) * (s + 4), u.y + Math.sin(fang) * (s + 4));
+      ctx.lineTo(u.x + Math.cos(fang) * (s + 28), u.y + Math.sin(fang) * (s + 28));
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(200, 230, 255, " + (0.35 + fp * 0.4) + ")";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((u.stormFx || 0) > 0 || (u.stormT || 0) > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      var stp = 0.5 + Math.sin(time * 16) * 0.4;
+      ctx.strokeStyle = "rgba(255, 154, 58, " + (0.2 + stp * 0.35) + ")";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(u.x, u.y, s + 13 + Math.sin(time * 11) * 3, 0, Math.PI * 2);
+      ctx.stroke();
+      for (var spi = 0; spi < 5; spi++) {
+        var sa = time * 5 + spi * 1.25;
+        ctx.fillStyle = "rgba(255, 210, 100, " + (0.25 + stp * 0.3) + ")";
+        ctx.beginPath();
+        ctx.arc(u.x + Math.cos(sa) * (s + 10), u.y + Math.sin(sa) * (s + 10), 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    if ((u.doubleFx || 0) > 0 || (u.doubleShotT || 0) > 0 || (u.doubleGunT || 0) > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = "rgba(255, 176, 112, 0.4)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(u.x, u.y, s + 11, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.restore();
+    }
+    if ((u.pilantraT || 0) > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      var pil = 0.45 + Math.sin(time * 9) * 0.3;
+      ctx.strokeStyle = "rgba(200, 106, 58, " + (0.25 + pil * 0.35) + ")";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(u.x - 5, u.y - s - 14);
-      ctx.lineTo(u.x, u.y - s - 6);
-      ctx.lineTo(u.x + 5, u.y - s - 14);
-      ctx.closePath();
-      ctx.fillStyle = "#ffe08a";
+      ctx.arc(u.x, u.y, s + 13 + Math.sin(time * 7) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((u.hauntFx || 0) > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      var hp = 0.5 + Math.sin(time * 8) * 0.3;
+      ctx.strokeStyle = "rgba(160, 144, 255, " + (0.25 + hp * 0.35) + ")";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(u.x, u.y, s + 12 + Math.sin(time * 5) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((u.muzzleFlash || 0) > 0) {
+      var mf = Math.min(1, u.muzzleFlash / 0.09);
+      var mang = u.muzzleAng != null ? u.muzzleAng : (u.rot || 0);
+      var gunLen = s * 0.9;
+      var mx = u.x + Math.cos(mang) * gunLen;
+      var my = u.y + Math.sin(mang) * gunLen - (u.leapZ || 0);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(mang);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = mf;
+      ctx.fillStyle = "#fff8d0";
+      ctx.beginPath();
+      ctx.ellipse(4, 0, 7 + mf * 4, 2.4 + mf, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffb060";
+      ctx.beginPath();
+      ctx.ellipse(2, 0, 4, 1.6, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -5306,12 +5523,41 @@
       ctx.fillRect(-4, -1.2, 8, 2.4);
       ctx.restore();
     } else if (p.kind === "laser") {
-      ctx.strokeStyle = p.color || "#7af7ff";
-      ctx.lineWidth = Math.max(3, (p.r || 3) * 0.85);
+      var lcol = p.color || "#7af7ff";
+      var lang = Math.atan2(p.vy || 0, p.vx || 1);
+      var llen = Math.max(18, Math.min(42, Math.sqrt((p.vx || 0) * (p.vx || 0) + (p.vy || 0) * (p.vy || 0)) * 0.055));
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(lang);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.shadowColor = lcol;
+      ctx.shadowBlur = p.stormShot ? 18 : 12;
+      ctx.strokeStyle = lcol;
+      ctx.lineWidth = Math.max(4.5, (p.r || 3) * 1.4);
+      ctx.lineCap = "round";
+      ctx.globalAlpha = 0.45;
       ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x - p.vx * 0.05, p.y - p.vy * 0.05);
+      ctx.moveTo(-llen * 0.85, 0);
+      ctx.lineTo(llen * 0.25, 0);
       ctx.stroke();
+      ctx.globalAlpha = 0.95;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(2, (p.r || 3) * 0.55);
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(-llen * 0.55, 0);
+      ctx.lineTo(llen * 0.35, 0);
+      ctx.stroke();
+      if (p.stormShot) {
+        ctx.globalAlpha = 0.35;
+        ctx.strokeStyle = "#ff9a3a";
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(-llen * 0.4, (Math.random() - 0.5) * 3);
+        ctx.lineTo(llen * 0.2, (Math.random() - 0.5) * 3);
+        ctx.stroke();
+      }
+      ctx.restore();
     } else if (p.kind === "saber") {
       var scol = p.color || "#7affc8";
       var br = Math.max(24, (p.r || 12) * 1.7);
@@ -5319,16 +5565,27 @@
         for (var ti = 0; ti < p.saberTrail.length; ti++) {
           var tr = p.saberTrail[ti];
           var ta = Math.max(0, tr.life / 0.28);
+          var drag = 1 - ti / Math.max(1, p.saberTrail.length - 1);
           ctx.save();
           ctx.translate(tr.x, tr.y);
           ctx.rotate(tr.a || 0);
           ctx.globalCompositeOperation = "lighter";
-          ctx.globalAlpha = ta * 0.35;
+          ctx.shadowColor = scol;
+          ctx.shadowBlur = 14 * ta;
+          ctx.globalAlpha = ta * (0.22 + drag * 0.2);
           ctx.strokeStyle = scol;
-          ctx.lineWidth = Math.max(5, br * 0.22);
+          ctx.lineWidth = Math.max(7, br * 0.28) * (0.7 + drag * 0.5);
+          ctx.lineCap = "round";
           ctx.beginPath();
-          ctx.moveTo(-br * 0.7, 0);
-          ctx.lineTo(br * 0.7, 0);
+          ctx.moveTo(-br * 0.75, 0);
+          ctx.quadraticCurveTo(0, (ti % 2 ? 1 : -1) * 3 * ta, br * 0.75, 0);
+          ctx.stroke();
+          ctx.globalAlpha = ta * 0.45;
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = Math.max(2.2, br * 0.08);
+          ctx.beginPath();
+          ctx.moveTo(-br * 0.55, 0);
+          ctx.lineTo(br * 0.55, 0);
           ctx.stroke();
           ctx.restore();
         }
@@ -5338,22 +5595,23 @@
       ctx.rotate(p.saberSpin || Math.atan2(p.vy, p.vx));
       ctx.globalCompositeOperation = "lighter";
       ctx.shadowColor = scol;
-      ctx.shadowBlur = 22;
+      ctx.shadowBlur = 28;
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = Math.max(3.8, br * 0.1);
+      ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(-br, 0);
       ctx.lineTo(br, 0);
       ctx.stroke();
       ctx.strokeStyle = scol;
       ctx.lineWidth = Math.max(7.5, br * 0.2);
-      ctx.globalAlpha = 0.65;
+      ctx.globalAlpha = 0.7;
       ctx.beginPath();
       ctx.moveTo(-br * 0.9, 0);
       ctx.lineTo(br * 0.9, 0);
       ctx.stroke();
-      ctx.globalAlpha = 0.3;
-      ctx.lineWidth = Math.max(12, br * 0.32);
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = Math.max(14, br * 0.36);
       ctx.beginPath();
       ctx.moveTo(-br * 0.8, 0);
       ctx.lineTo(br * 0.8, 0);
@@ -5374,31 +5632,118 @@
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(Math.atan2(p.vy, p.vx));
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = "rgba(255, 180, 180, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(-2, 0, 12, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = "#f4f4f4";
       ctx.beginPath();
-      ctx.moveTo(9, 0);
-      ctx.lineTo(-6, -2.5);
-      ctx.lineTo(-6, 2.5);
+      ctx.moveTo(10, 0);
+      ctx.lineTo(-7, -2.8);
+      ctx.lineTo(-7, 2.8);
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = "#c02020";
-      ctx.fillRect(-3, -1.2, 5, 2.4);
+      ctx.fillRect(-4, -1.3, 6, 2.6);
+      ctx.fillStyle = "#ffe0e0";
+      ctx.fillRect(2, -0.7, 4, 1.4);
+      ctx.restore();
+    } else if (p.kind === "grenade" || p.stickyBomb) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      var spinG = Math.atan2(p.vy || 0, p.vx || 1) + ((p.life || 0) * 8);
+      ctx.rotate(spinG);
+      if (p.stickyBomb || p.sticky) {
+        ctx.fillStyle = "rgba(120, 130, 220, 0.35)";
+        ctx.beginPath();
+        ctx.arc(0, 0, (p.r || 5) * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#5a60b8";
+        ctx.beginPath();
+        ctx.arc(0, 0, p.r || 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#c8d0ff";
+        ctx.beginPath();
+        ctx.arc(-1.5, -1.5, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ff6a4a";
+        ctx.beginPath();
+        ctx.arc(0, -((p.r || 5) + 1), 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.cluster) {
+        ctx.fillStyle = "#1a1a1a";
+        ctx.beginPath();
+        ctx.arc(0, 0, (p.r || 8) * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffe08a";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, (p.r || 8) * 0.55, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = "#ff9a3a";
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = p.color || "#9cff7a";
+        ctx.beginPath();
+        ctx.arc(0, 0, p.r || 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.45)";
+        ctx.beginPath();
+        ctx.arc(-1.5, -1.8, (p.r || 6) * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#2a4a2a";
+        ctx.fillRect(-1.5, -((p.r || 6) + 3), 3, 4);
+      }
+      ctx.restore();
+    } else if (p.kind === "mine") {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.beginPath();
+      ctx.ellipse(1, 5, 7, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#8a6a12";
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f0c422";
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-3.5, 0);
+      ctx.lineTo(3.5, 0);
+      ctx.moveTo(0, -3.5);
+      ctx.lineTo(0, 3.5);
+      ctx.stroke();
       ctx.restore();
     } else if (p.kind === "crate") {
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(0.35);
+      ctx.rotate(0.35 + ((p.life || 0) * 2.2));
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.beginPath();
+      ctx.ellipse(1, 9, 8, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = p.color || "#c48a3a";
-      ctx.fillRect(-7, -7, 14, 14);
+      ctx.fillRect(-8, -8, 16, 16);
       ctx.strokeStyle = "#6a3a18";
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(-7, -7, 14, 14);
+      ctx.strokeRect(-8, -8, 16, 16);
       ctx.beginPath();
-      ctx.moveTo(-7, 0);
-      ctx.lineTo(7, 0);
-      ctx.moveTo(0, -7);
-      ctx.lineTo(0, 7);
+      ctx.moveTo(-8, 0);
+      ctx.lineTo(8, 0);
+      ctx.moveTo(0, -8);
+      ctx.lineTo(0, 8);
       ctx.stroke();
+      ctx.fillStyle = "rgba(255, 220, 140, 0.35)";
+      ctx.fillRect(-6, -6, 5, 5);
       ctx.restore();
     } else if (p.kind === "sting") {
       ctx.save();
@@ -5605,6 +5950,68 @@
       ctx.ellipse(-1, -2, 2, 3, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+    } else if (p.kind === "healshot") {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.atan2(p.vy || 0, p.vx || 1) + 0.4);
+      ctx.fillStyle = "rgba(0,0,0,0.2)";
+      ctx.beginPath();
+      ctx.ellipse(1, 4, 5, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#2a8a58";
+      ctx.beginPath();
+      ctx.ellipse(0, 2, 4.5, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#7cffb0";
+      ctx.beginPath();
+      ctx.ellipse(0, -1, 3.8, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(232, 255, 232, 0.7)";
+      ctx.beginPath();
+      ctx.ellipse(-1.2, -2.5, 1.4, 2.2, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(-1, -7, 2, 4);
+      ctx.fillRect(-2.5, -5.5, 5, 1.6);
+      ctx.restore();
+    } else if (p.psychHammer) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(0.35 + (p.arc ? p.arc.t * 4 : 0));
+      ctx.globalCompositeOperation = "lighter";
+      ctx.shadowColor = "#b08cff";
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = "rgba(176, 140, 255, 0.35)";
+      ctx.beginPath();
+      ctx.arc(0, -2, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = "source-over";
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#3a2a58";
+      ctx.fillRect(-2.2, -2, 4.4, 16);
+      ctx.fillStyle = "#6a50a0";
+      ctx.beginPath();
+      ctx.moveTo(-11, -4);
+      ctx.lineTo(11, -4);
+      ctx.lineTo(9, 4);
+      ctx.lineTo(-9, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#b08cff";
+      ctx.fillRect(-8, -2.5, 16, 3);
+      ctx.fillStyle = "#f0e8ff";
+      ctx.beginPath();
+      ctx.arc(0, -6, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      for (var rock = 0; rock < 5; rock++) {
+        var ra = rock * 1.3 + (p.arc ? p.arc.t * 3 : 0);
+        var rr = 10 + (rock % 3) * 2;
+        ctx.fillStyle = rock % 2 ? "#7a6a90" : "#4a3a60";
+        ctx.beginPath();
+        ctx.arc(Math.cos(ra) * rr, Math.sin(ra) * rr * 0.6 - 2, 1.6 + (rock % 2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     } else {
       if (p.tracer) {
         ctx.save();
@@ -5627,13 +6034,86 @@
         ctx.fill();
         ctx.restore();
       }
-      ctx.fillStyle = p.color || (p.team === "player" ? "#fff4b0" : (p.fake ? "rgba(255, 138, 138, 0.4)" : "#ff8a8a"));
-      if (!p.color && p.kind === "grenade") ctx.fillStyle = "#9cff7a";
-      if (!p.color && p.kind === "cannon") ctx.fillStyle = "#ffd24a";
-      if (!p.color && p.kind === "healshot") ctx.fillStyle = "#7cffb0";
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
+      var isPlayerShot = p.team === "player" && (p.kind === "bullet" || !p.kind || p.kind === "cannon" || p.glowShot);
+      if (isPlayerShot && !p.tracer) {
+        var bang = Math.atan2(p.vy || 0, p.vx || 1);
+        var bcol = p.color || (p.markedShot ? "#ffe08a" : "#fff4b0");
+        if (!p.color && p.kind === "cannon") bcol = "#2a2a30";
+        if (!p.color && p.ownerKind === "psiquico") bcol = "#c8a0ff";
+        if (!p.color && p.ownerKind === "sniper") bcol = "#c8f4ff";
+        if (!p.color && (p.ownerKind === "fuzileiro" || p.ownerKind === "recruta" || p.ownerKind === "batedor" || p.ownerKind === "pistoleiro")) bcol = "#fff4b0";
+        if (!p.color && p.ownerKind === "metralhador") bcol = "#9ec4ff";
+        if (!p.color && p.ownerKind === "dualista") bcol = "#ffd0a8";
+        if (!p.color && (p.ownerKind === "infiltrador" || p.ownerKind === "assassino")) bcol = "#c8c8e0";
+        if (!p.color && p.ownerKind === "fantasma") bcol = "#a090ff";
+        if (!p.color && p.ownerKind === "revolver") bcol = "#ffe0b0";
+        if (!p.color && p.ownerKind === "giratoria") bcol = "#9ec4ff";
+        if (!p.color && p.ownerKind === "designado") bcol = "#d0f4ff";
+        if (!p.color && p.ownerKind === "observador") bcol = "#80e0ff";
+        if (!p.color && (p.ownerKind === "fora_da_lei" || p.ownerKind === "ponta_lanca")) bcol = "#ffd0b0";
+        var blen = p.markedShot ? 28 : (p.ownerKind === "sniper" || p.kind === "cannon" ? 26 : p.ownerKind === "metralhador" || p.ownerKind === "giratoria" ? 16 : p.stealthShot ? 12 : 18);
+        var bth = Math.max(2.2, (p.r || 3) * (p.markedShot ? 1.35 : p.stealthShot ? 0.85 : 1.05));
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(bang);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.shadowColor = bcol;
+        ctx.shadowBlur = p.glowShot || p.markedShot ? 14 : 8;
+        if (p.stealthShot) ctx.shadowBlur = 6;
+        ctx.strokeStyle = bcol;
+        ctx.lineWidth = bth * 1.6;
+        ctx.lineCap = "round";
+        ctx.globalAlpha = p.stealthShot ? 0.18 : 0.35;
+        ctx.beginPath();
+        ctx.moveTo(-blen * 0.85, 0);
+        ctx.lineTo(blen * 0.2, 0);
+        ctx.stroke();
+        ctx.globalAlpha = p.stealthShot ? 0.45 : 0.9;
+        ctx.strokeStyle = p.kind === "cannon" && !p.markedShot ? "#e8e8f0" : "#ffffff";
+        ctx.lineWidth = Math.max(1.4, bth * 0.55);
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.moveTo(-blen * 0.55, 0);
+        ctx.lineTo(blen * 0.35, 0);
+        ctx.stroke();
+        if (p.ownerKind === "psiquico" || p.homing || p.hauntBolt) {
+          ctx.globalAlpha = p.hauntBolt ? 0.55 : 0.4;
+          ctx.strokeStyle = p.hauntBolt ? "#c8b0ff" : "#e8d0ff";
+          ctx.lineWidth = p.hauntBolt ? 4 : 3.2;
+          ctx.beginPath();
+          ctx.moveTo(-blen * 0.3, -2);
+          ctx.quadraticCurveTo(-blen * 0.05, 3, blen * 0.2, 0);
+          ctx.stroke();
+        }
+        if (p.ricoShot) {
+          ctx.globalAlpha = 0.4;
+          ctx.strokeStyle = "#ffe8c0";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(-blen * 0.5, -3);
+          ctx.lineTo(-blen * 0.15, 2);
+          ctx.lineTo(blen * 0.1, -1);
+          ctx.stroke();
+        }
+        if (p.suppressShot) {
+          ctx.globalAlpha = 0.35;
+          ctx.strokeStyle = "#7ec8ff";
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(-blen * 0.4, 0);
+          ctx.lineTo(blen * 0.15, 0);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else {
+        ctx.fillStyle = p.color || (p.team === "player" ? "#fff4b0" : (p.fake ? "rgba(255, 138, 138, 0.4)" : "#ff8a8a"));
+        if (!p.color && p.kind === "grenade") ctx.fillStyle = "#9cff7a";
+        if (!p.color && p.kind === "cannon") ctx.fillStyle = "#ffd24a";
+        if (!p.color && p.kind === "healshot") ctx.fillStyle = "#7cffb0";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   };
@@ -5645,6 +6125,26 @@
     if (rk > 0 && G.tactics && G.tactics.applyRetirePose) {
       G.tactics.applyRetirePose(ctx, rk, "pop");
       ctx.globalAlpha *= Math.max(0.1, 1 - rk * 0.82);
+    }
+    if (m.chase) {
+      var kick = Math.sin(m.chasePhase || 0) * 3;
+      ctx.strokeStyle = "#5a4a20";
+      ctx.lineWidth = 2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-5, 2);
+      ctx.lineTo(-8, 7 + kick);
+      ctx.moveTo(5, 2);
+      ctx.lineTo(8, 7 - kick);
+      ctx.moveTo(-2, 3);
+      ctx.lineTo(-3, 8 - kick * 0.6);
+      ctx.moveTo(2, 3);
+      ctx.lineTo(3, 8 + kick * 0.6);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(255, 180, 60, 0.2)";
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.fillStyle = "rgba(0,0,0,0.32)";
     ctx.beginPath();
@@ -5673,7 +6173,8 @@
     ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
     ctx.fill();
     if (m.arm <= 0 && rk <= 0) {
-      ctx.strokeStyle = "rgba(255,80,40,0.4)";
+      ctx.strokeStyle = m.chase ? "rgba(255,120,40,0.55)" : "rgba(255,80,40,0.4)";
+      ctx.lineWidth = m.chase ? 1.6 : 1;
       ctx.beginPath();
       ctx.arc(0, 0, m.r, 0, Math.PI * 2);
       ctx.stroke();

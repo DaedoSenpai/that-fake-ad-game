@@ -2511,6 +2511,70 @@ h2 {
   border-top: 1px dashed rgba(196, 176, 112, 0.2);
 }
 
+.archive-retire {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  width: min(100%, 220px);
+  margin: 8px auto 0;
+  padding: 5px 10px;
+  border: 1px dashed rgba(255, 138, 90, 0.4);
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, rgba(255, 120, 70, 0.07), transparent 75%),
+    rgba(28, 12, 10, 0.65);
+  color: #ffb090;
+  cursor: default;
+  font: inherit;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease, transform 0.12s ease;
+}
+
+.archive-retire-title {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ffc8a8;
+}
+
+.archive-retire-sub {
+  font-size: 9px;
+  color: rgba(255, 176, 144, 0.68);
+}
+
+.archive-retire-value {
+  min-height: 0;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.archive-retire-value:empty {
+  display: none;
+}
+
+.archive-retire.armed {
+  border-style: solid;
+  border-color: rgba(255, 160, 90, 0.7);
+  box-shadow: 0 0 0 1px rgba(255, 180, 90, 0.16), 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.archive-retire.hot {
+  transform: translateY(-1px);
+  border-color: #ffd24a;
+  background:
+    linear-gradient(180deg, rgba(255, 210, 74, 0.14), rgba(255, 120, 70, 0.08) 55%, transparent),
+    rgba(40, 18, 10, 0.8);
+  box-shadow: 0 0 0 1px rgba(255, 210, 74, 0.28), 0 6px 14px rgba(0, 0, 0, 0.32);
+  color: #ffe8c0;
+}
+
 .archive-bench .archive-piece,
 .archive-bench .archive-piece.bench,
 .archive-bench .archive-piece.empty.bench {

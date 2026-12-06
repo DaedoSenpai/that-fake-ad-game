@@ -857,18 +857,17 @@
     state.pendingMerge = pending;
     syncFreeze();
     var intel = pending.fromBank;
+    var cost = pending.cost | 0;
     document.querySelector("#merge-modal .kicker").textContent = intel
-      ? G.merge.tokenName(pending.token)
-      : "dois iguais";
+      ? "atalho · " + G.merge.tokenName(pending.token)
+      : "dois iguais · " + cost + " arq.";
     document.querySelector("#merge-modal h2").innerHTML = intel
       ? "Promover <span id=\"merge-from\"></span>"
       : "Dois <span id=\"merge-from\"></span>";
     document.getElementById("merge-from").textContent = pending.a.def.name;
     document.querySelector("#merge-modal .tagline").textContent = intel
-      ? "Gasta os arquivos e escolhe no que essa unidade vira. Passe o mouse pra ver o dossiê."
-      : pending.cost
-        ? "O Colosso custa " + pending.cost + " arquivos de guerra. Passe o mouse na carta pra ver o dossiê."
-        : "Escolhe o caminho da pirâmide. Passe o mouse na carta pra ver o dossiê.";
+      ? "Atalho solo: " + cost + " arquivos (3× o merge). Sem precisar da duplicata. Passe o mouse pra ver o dossiê."
+      : "Fundir custa as duas unidades + " + cost + " arquivos de guerra. Passe o mouse na carta pra ver o dossiê.";
     var box = document.getElementById("merge-options");
     box.innerHTML = "";
     pending.options.forEach(function (kind, idx) {
@@ -990,7 +989,7 @@
 
   function setArchiveHint(msg) {
     var el = document.getElementById("archive-board-hint");
-    if (el) el.textContent = msg || "Arrasta duas peças iguais uma em cima da outra.";
+    if (el) el.textContent = msg || "Arrasta duas iguais pra fundir (cobram arquivos).";
   }
 
   function archiveRing(i, n) {
@@ -1001,6 +1000,52 @@
 
   function archiveRoot() {
     return document.getElementById("archive-formation") || document.getElementById("archive-board");
+  }
+
+  function retireSellValue(unit) {
+    if (!unit) return 1;
+    var full = G.upgrades && G.upgrades.arquivoValue ? G.upgrades.arquivoValue(unit) : Math.max(1, 1 + (unit.gen | 0));
+    return Math.max(1, Math.floor(full / 2));
+  }
+
+  function archiveRetireEl() {
+    return document.getElementById("archive-retire");
+  }
+
+  function setArchiveRetireArmed(unit) {
+    var el = archiveRetireEl();
+    var val = document.getElementById("archive-retire-value");
+    if (!el) return;
+    if (unit) {
+      el.classList.add("armed");
+      el.classList.remove("hot");
+      if (val) val.textContent = "+" + retireSellValue(unit) + " arq.";
+    } else {
+      el.classList.remove("armed", "hot");
+      if (val) val.textContent = "";
+    }
+  }
+
+  function archiveOverRetire(clientX, clientY) {
+    var el = archiveRetireEl();
+    if (!el) return false;
+    var r = el.getBoundingClientRect();
+    return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+  }
+
+  function sellArchiveUnit(unit) {
+    if (!unit || unit.commander || unit.hp <= 0) return false;
+    var value = retireSellValue(unit);
+    var x = unit.x || (state.squad && state.squad.x) || 0;
+    var y = unit.y || (state.squad && state.squad.y) || 0;
+    var name = unit.def && unit.def.name ? unit.def.name : "unidade";
+    G.merge.pullUnit(state, unit);
+    unit.hp = 0;
+    unit.held = false;
+    unit.benched = false;
+    G.merge.addArquivo(state, x, y, value);
+    if (state.floaters) state.floaters.push(G.createFloater(x, y - 22, name + " aposentado", "#ffb090"));
+    return true;
   }
 
   function clearArchiveDrag() {
@@ -1019,6 +1064,7 @@
       }
     }
     archiveDrag = null;
+    setArchiveRetireArmed(null);
     var board = archiveRoot();
     if (!board) return;
     board.querySelectorAll(".archive-piece").forEach(function (el) {
@@ -1111,7 +1157,8 @@
         dock.appendChild(benchEl);
       }
     }
-    setArchiveHint("Arrasta duas iguais pra fundir. Tipos diferentes trocam de lugar.");
+    setArchiveHint("Arrasta duas iguais pra fundir (cobram arquivos). Tipos diferentes trocam. Aposentadoria vende.");
+    setArchiveRetireArmed(null);
   }
 
   function onArchiveBoardDown(ev) {
@@ -1130,6 +1177,7 @@
       pointer: ev.pointerId
     };
     piece.classList.add("lift");
+    setArchiveRetireArmed(unit);
     var board = archiveRoot();
     if (!board) return;
     if (board.setPointerCapture) {
@@ -1146,20 +1194,27 @@
       }
       var other = archiveUnitById(el.dataset.id | 0);
       if (!other || other.id === unit.id) return;
+      var mergeOpts = G.merge.openOptions(state, unit.def.merge);
+      var mergeFee = G.merge.mergeCost(unit.gen | 0, mergeOpts);
+      var canPay = (G.merge.ensureIntel(state.run).arquivo | 0) >= mergeFee;
       if (
         other.kind === unit.kind &&
         G.merge.canEvolve(unit) &&
         G.merge.canEvolve(other) &&
-        G.merge.openOptions(state, unit.def.merge).length
+        mergeOpts.length &&
+        canPay
       ) {
         el.classList.add("merge-ok");
       } else if (archiveOnField(unit) !== archiveOnField(other)) {
         el.classList.add("swap-ok");
       }
     });
-    if (!G.merge.canEvolve(unit)) setArchiveHint(unit.def.name + " não sobe mais. Solta na reserva ou no campo pra trocar.");
-    else if (!G.merge.openOptions(state, unit.def.merge).length) setArchiveHint("Já tem o máximo dessa evolução. Ainda dá pra trocar com a reserva.");
-    else setArchiveHint("Solta em cima de outro " + unit.def.name + " pra merge, ou num tipo diferente pra trocar.");
+    if (!G.merge.canEvolve(unit)) setArchiveHint(unit.def.name + " não sobe mais. Solta na reserva, no campo ou na aposentadoria.");
+    else if (!G.merge.openOptions(state, unit.def.merge).length) setArchiveHint("Já tem o máximo dessa evolução. Ainda dá pra trocar com a reserva ou aposentar.");
+    else {
+      var fee = G.merge.mergeCost(unit.gen | 0, G.merge.openOptions(state, unit.def.merge));
+      setArchiveHint("Merge de " + unit.def.name + ": 2 iguais + " + fee + " arq. Ou troca / aposenta.");
+    }
   }
 
   function onArchiveBoardMove(ev) {
@@ -1173,20 +1228,30 @@
     el.style.zIndex = "30";
     el.style.left = (ev.clientX - w / 2) + "px";
     el.style.top = (ev.clientY - w / 2) + "px";
-    board.querySelectorAll(".archive-piece.merge-hover").forEach(function (el) {
-      el.classList.remove("merge-hover");
+    board.querySelectorAll(".archive-piece.merge-hover").forEach(function (node) {
+      node.classList.remove("merge-hover");
     });
+    var retire = archiveRetireEl();
+    var overRetire = archiveOverRetire(ev.clientX, ev.clientY);
+    if (retire) retire.classList.toggle("hot", !!overRetire);
+    if (overRetire) {
+      setArchiveHint(
+        "Solta pra aposentar " + archiveDrag.unit.def.name + " (+" + retireSellValue(archiveDrag.unit) + " arquivos)."
+      );
+      return;
+    }
     var over = archiveDropAt(ev.clientX, ev.clientY, archiveDrag.id);
     if (over && (over.classList.contains("merge-ok") || over.classList.contains("swap-ok") || over.classList.contains("drop-ok"))) {
       over.classList.add("merge-hover");
       if (over.classList.contains("merge-ok")) {
         var other = archiveUnitById(over.dataset.id | 0);
         if (other) {
-          var mergeCost = G.merge.pickCost(G.merge.openOptions(state, other.def.merge));
+          var mergeCost = G.merge.mergeCost(other.gen | 0, G.merge.openOptions(state, other.def.merge));
+          var haveArq = G.merge.ensureIntel(state.run).arquivo | 0;
           setArchiveHint(
-            mergeCost
-              ? "Solta pra fundir dois " + other.def.name + " — Colosso custa " + mergeCost + " arquivos."
-              : "Solta pra fundir dois " + other.def.name + "."
+            haveArq < mergeCost
+              ? "Merge de " + other.def.name + " custa " + mergeCost + " arq. Faltam " + (mergeCost - haveArq) + "."
+              : "Solta pra fundir dois " + other.def.name + " (−" + mergeCost + " arquivos)."
           );
         }
       } else if (over.classList.contains("swap-ok")) {
@@ -1196,6 +1261,8 @@
       } else {
         setArchiveHint("Solta pra colocar em campo.");
       }
+    } else if (archiveDrag.unit) {
+      setArchiveHint("Solta em outro, na reserva/campo, ou na aposentadoria (+" + retireSellValue(archiveDrag.unit) + " arq.).");
     }
   }
 
@@ -1227,8 +1294,20 @@
 
   function onArchiveBoardUp(ev) {
     if (!archiveDrag) return;
-    var over = archiveDropAt(ev.clientX, ev.clientY, archiveDrag.id);
     var a = archiveDrag.unit;
+    if (a && archiveOverRetire(ev.clientX, ev.clientY)) {
+      var soldName = a.def.name;
+      var soldValue = retireSellValue(a);
+      clearArchiveDrag();
+      if (sellArchiveUnit(a)) {
+        finishArchiveSwap();
+        setArchiveHint(soldName + " aposentado · +" + soldValue + " arquivos.");
+      } else {
+        setArchiveHint("Não dá pra aposentar o comandante.");
+      }
+      return;
+    }
+    var over = archiveDropAt(ev.clientX, ev.clientY, archiveDrag.id);
     var b = over && !over.classList.contains("empty") ? archiveUnitById(over.dataset.id | 0) : null;
     if (over && over.classList.contains("empty") && a) {
       var zone = over.dataset.zone;
@@ -1283,10 +1362,10 @@
     }
     if (over && a && b && a.kind === b.kind && G.merge.canEvolve(a)) {
       var opts = G.merge.openOptions(state, a.def.merge);
-      var need = G.merge.pickCost(opts);
+      var need = G.merge.mergeCost(a.gen | 0, opts);
       var have = G.merge.ensureIntel(state.run).arquivo | 0;
-      if (need > have) {
-        setArchiveHint("Colosso custa " + need + " arquivos. Faltam " + (need - have) + ".");
+      if (opts.length && need > have) {
+        setArchiveHint("Merge custa " + need + " arquivos. Faltam " + (need - have) + ".");
         return;
       }
     }
@@ -1295,7 +1374,7 @@
     } else if (over && a && b) {
       setArchiveHint("Merge só com o mesmo tipo.");
     } else {
-      setArchiveHint("Arrasta duas peças iguais uma em cima da outra.");
+      setArchiveHint("Arrasta duas iguais pra fundir (unidades + arquivos).");
     }
   }
 
@@ -1375,13 +1454,14 @@
 
     var room = G.soldierCount(state) < G.maxUnits();
     var benchRoom = G.merge.benchRoom(state);
-    var canHire = n >= 1 && (room || benchRoom);
+    var hireCost = G.merge.recruitCost ? G.merge.recruitCost() : 1;
+    var canHire = n >= hireCost && (room || benchRoom);
     addRow({
       special: true,
       kind: "recruta",
       name: "Convocar recruta",
       sub: room ? "Nasce ao lado do comandante" : benchRoom ? "Esquadrão cheio — vai pra reserva" : "Esquadrão e reserva cheios",
-      price: !room && !benchRoom ? "cheio" : canHire ? "1 arq." : "faltam " + (1 - n),
+      price: !room && !benchRoom ? "cheio" : canHire ? hireCost + " arq." : "faltam " + (hireCost - n),
       ok: canHire,
       onclick: function () {
         if (!G.tactics.recruitWithArquivo(state)) {
@@ -1405,9 +1485,15 @@
       box.appendChild(empty);
       return;
     }
+    var tip = document.createElement("p");
+    tip.className = "archive-board-hint";
+    tip.textContent = "Merge no tabuleiro: 2 iguais + arquivos. Abaixo é atalho solo (3× mais caro).";
+    box.appendChild(tip);
     roster.forEach(function (u) {
-      var can = G.merge.canEvolve(u) && G.merge.openOptions(state, u.def.merge).length > 0;
-      var cost = G.merge.promoteCost(u.gen | 0, G.merge.openOptions(state, u.def.merge));
+      var opts = G.merge.canEvolve(u) ? G.merge.openOptions(state, u.def.merge) : [];
+      var can = opts.length > 0;
+      var mergeFee = can ? G.merge.mergeCost(u.gen | 0, opts) : 0;
+      var cost = can ? G.merge.promoteCost(u.gen | 0, opts) : 0;
       var afford = n >= cost;
       addRow({
         kind: u.kind,
@@ -1416,8 +1502,8 @@
           ? "Nível " + (u.gen | 0) + " · no topo da pirâmide"
           : !can
             ? "Nível " + (u.gen | 0) + " · já tem o máximo dessa evolução"
-            : "Nível " + (u.gen | 0) + " · " + G.unitStatsLine(u.def)),
-        price: !can ? "—" : afford ? cost + " arq." : "faltam " + (cost - n),
+            : "Nível " + (u.gen | 0) + " · merge " + mergeFee + " arq. · " + G.unitStatsLine(u.def)),
+        price: !can ? "—" : afford ? cost + " solo" : "faltam " + (cost - n),
         ok: can && afford,
         onclick: function () {
           var pending = G.merge.beginPromote(state, u);
@@ -2499,14 +2585,18 @@
       ctx.save();
       ctx.translate(state.squad.x, state.squad.y);
       ctx.rotate(Math.atan2(dir.y, dir.x));
-      ctx.fillStyle = "rgba(180,230,255,0.12)";
-      ctx.beginPath();
-      ctx.ellipse(0, 0, erx * 0.72, ery * 0.72, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "rgba(180,230,255,0.55)";
-      ctx.lineWidth = 3;
+      var dashGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, erx);
+      dashGrad.addColorStop(0, "rgba(200, 240, 255, 0.22)");
+      dashGrad.addColorStop(0.65, "rgba(140, 210, 255, 0.08)");
+      dashGrad.addColorStop(1, "rgba(140, 210, 255, 0)");
+      ctx.fillStyle = dashGrad;
       ctx.beginPath();
       ctx.ellipse(0, 0, erx, ery, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(200, 235, 255, 0.28)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, erx * 0.92, ery * 0.92, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -2632,9 +2722,38 @@
     if ((state.vultoDark || 0) > 0.15 || (state.vultoBlind || 0) > 0) drawAim();
 
     if (state.run && state.run.smokeT > 0 && worldA > 0.02) {
-      var pb = G.playfield(state);
-      ctx.fillStyle = "rgba(190, 200, 214, " + (0.22 * worldA) + ")";
-      ctx.fillRect(pb.x0, pb.y0, pb.x1 - pb.x0, pb.y1 - pb.y0);
+      var hauntFog = (state.hauntT || 0) > 0.05;
+      var dashingNow = !!(state.dashActive || (state.dashT || 0) > 0);
+      if (hauntFog) {
+        var pb = G.playfield(state);
+        ctx.fillStyle = "rgba(120, 100, 170, " + (0.14 * worldA) + ")";
+        ctx.fillRect(pb.x0, pb.y0, pb.x1 - pb.x0, pb.y1 - pb.y0);
+      } else if (!dashingNow && state.run.smokeT > 0.4) {
+        var pbFog = G.playfield(state);
+        ctx.fillStyle = "rgba(170, 185, 205, " + (0.08 * worldA) + ")";
+        ctx.fillRect(pbFog.x0, pbFog.y0, pbFog.x1 - pbFog.x0, pbFog.y1 - pbFog.y0);
+      }
+    }
+    if ((state.dashActive || (state.dashT || 0) > 0) && worldA > 0.02) {
+      var dirD = state.dashDir || { x: 0, y: -1 };
+      var angD = Math.atan2(dirD.y, dirD.x);
+      ctx.save();
+      ctx.translate(state.squad.x, state.squad.y);
+      ctx.rotate(angD);
+      ctx.globalCompositeOperation = "lighter";
+      for (var ds = 0; ds < 5; ds++) {
+        var back = 18 + ds * 16;
+        ctx.globalAlpha = (0.16 - ds * 0.025) * worldA;
+        ctx.strokeStyle = "#b8e8ff";
+        ctx.lineWidth = 10 - ds;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-back - 8, -10 - ds * 2);
+        ctx.lineTo(-back + 20, 0);
+        ctx.lineTo(-back - 8, 10 + ds * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     if (state.run && (state.run.coilT || 0) > 0 && (state.run.coilHp || 0) > 0 && worldA > 0.02) {
       ctx.strokeStyle = "rgba(168, 246, 255, " + (0.45 * worldA) + ")";
@@ -2665,7 +2784,7 @@
     if (state.vfx && worldA > 0.02) {
       for (var v = 0; v < state.vfx.length; v++) {
         var fx = state.vfx[v];
-        if (fx.slash || fx.phalanxBeam || fx.warSlash || fx.flameCone || fx.coloBeam || fx.coloSlash || fx.coloSlam || fx.coloBash || fx.coloPunch || fx.scalpelRain) continue;
+        if (fx.slash || fx.phalanxBeam || fx.warSlash || fx.flameCone || fx.coloBeam || fx.coloSlash || fx.coloSlam || fx.coloBash || fx.coloPunch || fx.scalpelRain || fx.kitBurst || fx.psychSlam || fx.forceBlast || fx.saberSlash || fx.saberWhirl) continue;
         var k = Math.max(0, fx.t / fx.max);
         ctx.save();
         ctx.globalAlpha = k;

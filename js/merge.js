@@ -66,6 +66,7 @@
   }
 
   var COLOSSO_COST = 100;
+  var RECRUIT_COST = 1;
 
   function pickCost(kinds) {
     if (!kinds) return 0;
@@ -77,7 +78,7 @@
     return 0;
   }
 
-  function promoteCost(gen, kinds) {
+  function mergeCost(gen, kinds) {
     var special = pickCost(kinds);
     if (special) return special;
     if (G.upgrades && G.upgrades.promoteCostFor) {
@@ -86,7 +87,20 @@
     }
     var g = Math.max(0, gen | 0);
     if (g >= 4) return COLOSSO_COST;
-    return 2 << g;
+    return g + 1;
+  }
+
+  function promoteCost(gen, kinds) {
+    var base = mergeCost(gen, kinds);
+    if (pickCost(kinds)) return base;
+    return Math.max(3, base * 3);
+  }
+
+  function unitInvested(gen) {
+    var v = RECRUIT_COST;
+    var g;
+    for (g = 0; g < (gen | 0); g++) v = 2 * v + (g + 1);
+    return Math.max(1, v | 0);
   }
 
   var BENCH_MAX = 4;
@@ -179,7 +193,12 @@
       return "arquivo de guerra";
     },
 
+    recruitCost: function () {
+      return RECRUIT_COST;
+    },
+    mergeCost: mergeCost,
     promoteCost: promoteCost,
+    unitInvested: unitInvested,
     pickCost: pickCost,
     colossoCost: function () {
       return G.upgrades && G.upgrades.colossoCost ? G.upgrades.colossoCost() : COLOSSO_COST;
@@ -275,20 +294,18 @@
       if (!canEvolve(a) || !canEvolve(b)) return null;
       var options = openOptions(state, a.def.merge);
       if (!options.length) return null;
-      var cost = pickCost(options);
-      if (cost > 0) {
-        var intel = ensureIntel(state.run);
-        if ((intel.arquivo | 0) < cost) return null;
-      }
+      var cost = mergeCost(a.gen | 0, options);
+      var intel = ensureIntel(state.run);
+      if ((intel.arquivo | 0) < cost) return null;
       var pending = {
         a: a,
         b: b,
         x: (a.x + b.x) / 2,
         y: (a.y + b.y) / 2,
         options: options,
-        cost: cost
+        cost: cost,
+        token: "arquivo"
       };
-      if (cost) pending.token = "arquivo";
       if (extra) {
         var k;
         for (k in extra) pending[k] = extra[k];

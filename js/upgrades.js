@@ -1112,9 +1112,13 @@
     },
 
     arquivoValue: function (unit) {
-      if (!unit || !G.merge || !G.merge.promoteCost) return 1;
-      var kinds = (unit.def && unit.def.merge) || (unit.kind ? [unit.kind] : []);
-      return Math.max(1, G.merge.promoteCost(unit.gen || 0, kinds) | 0);
+      if (!unit) return 1;
+      if (G.merge && G.merge.unitInvested) return Math.max(1, G.merge.unitInvested(unit.gen || 0) | 0);
+      if (G.merge && G.merge.mergeCost) {
+        var kinds = (unit.def && unit.def.merge) || (unit.kind ? [unit.kind] : []);
+        return Math.max(1, G.merge.mergeCost(unit.gen || 0, kinds) | 0);
+      }
+      return Math.max(1, 1 + (unit.gen | 0));
     },
 
     maybeRecruitRefund: function (state, unit) {

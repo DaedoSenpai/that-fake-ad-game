@@ -109,7 +109,7 @@
             <li>Grande parte das unidades possuem habilidades ativas, que podem ser usadas apertando o botão direito do mouse.</li>
             <li>O jogo possui um sistema de meta progressão, vantagens que perduram por entre as runs, todas essas vantagens podem ser liberdas no <strong>QG</strong>.</li>
             <li>Todas as informações de todas as unidadas podem ser lidas e encontradas no <strong>compendium</strong> após você ter feito uma unidade pelo menos uma vez.</li>
-            <li>O jogo gira em torno do sistema de merge das unidades, misture duas unidades iguais e faça uma nova mais poderososa ou diferente.</li>
+            <li>O jogo gira em torno do merge: <strong>recruta</strong> custa 1 arquivo; fundir <strong>duas iguais</strong> gasta as duas + arquivos (nível+1). Sem duplicata, o atalho solo no R custa 3×.</li>
           </ul>
           <button id="btn-how-back" class="btn primary" type="button">Voltar</button>
         </section>
@@ -326,8 +326,13 @@
                 <div id="archive-board" class="archive-board"></div>
                 <p class="archive-bench-label">reserva</p>
                 <div id="archive-bench" class="archive-bench"></div>
+                <button id="archive-retire" class="archive-retire" type="button" aria-label="Aposentadoria">
+                  <span class="archive-retire-title">Aposentadoria</span>
+                  <span class="archive-retire-sub">arrasta pra vender</span>
+                  <span id="archive-retire-value" class="archive-retire-value"></span>
+                </button>
               </div>
-              <p id="archive-board-hint" class="archive-board-hint">Arrasta duas iguais pra fundir. Tipos diferentes trocam de lugar.</p>
+              <p id="archive-board-hint" class="archive-board-hint">Arrasta duas iguais pra fundir (cobram arquivos). Tipos diferentes trocam de lugar.</p>
             </div>
             <div class="archive-side">
               <div class="archive-tabs">

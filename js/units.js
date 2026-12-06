@@ -395,9 +395,9 @@
       kind: "fantasma", name: "Fantasma", short: "FAN", gen: 3,
       hp: 60, dmg: 24, range: 100, fire: 1.5, speed: 215, size: 11,
       color: "#a090ff", accent: "#f0ecff", projectile: "bullet", role: "assassin",
-      blurb: "Fantasma de um general que lutou contra forças extraplanares e voltou pra defender o planeta.",
-      basic: "Tiro causa medo 0,5s: fogem dele e empurram quem encostar.",
-      active: { id: "haunt", name: "Assombração", cd: 12, dur: 3, desc: "Por 3s o esquadrão fica imune. Passar por cima causa medo. Aspecto macabro: tiros ganham medo por 10s." },
+      blurb: "General que voltou do outro lado só pra fechar contas.",
+      basic: "Tiro que rasga e deixa um eco atrasado.",
+      active: { id: "possess", name: "Possessão", cd: 11, dur: 4, desc: "Amarra a alma do alvo; o esquadrão drena ele em todo acerto. Se morrer na posse, o medo espalha." },
       merge: []
     }),
     oficial: u({
@@ -591,7 +591,8 @@
     supercharge: { icon: "⚡", color: "#d4c46a", detail: "As minas no chão ganham pernas de inseto e correm sozinhas atrás do inimigo." },
     rocket: { icon: "🚀", color: "#7af0ff", detail: "Míssil teleguiado. Explode em área." },
     execute_dash: { icon: "🗡", color: "#c8a0ff", detail: "Solta do grupo, fica invulnerável e teleporta no inimigo com menos vida. Se matar: +2% de dano e pula pro próximo. Termina ao falhar." },
-    haunt: { icon: "👻", color: "#a090ff", detail: "Por 3s o esquadrão fica imune. Passar por cima causa medo. Aspecto macabro: tiros ganham medo por 10s." },
+    possess: { icon: "👻", color: "#a090ff", detail: "Amarra a alma do alvo por 4s; o esquadrão drena 35% do dano do Fantasma em todo acerto. Se morrer na posse, o medo espalha." },
+    haunt: { icon: "👻", color: "#a090ff", detail: "Amarra a alma do alvo por 4s; o esquadrão drena 35% do dano do Fantasma em todo acerto. Se morrer na posse, o medo espalha." },
     crate: { icon: "📦", color: "#ffcc66", detail: "Airdrop na mira. Sai cão de combate, megafone desorientante ou gerador de nodes (5 arquivos em 15s)." },
     hook: { icon: "🪝", color: "#7cffb0", detail: "Gruda nas bordas ou no cenário. No trajeto o esquadrão fica invulnerável. No fim: +5% de cura por segundo por 5s." },
     deploy: { icon: "🗼", color: "#c8b45a", detail: "Menu radial: lança-chamas (10 sucata), metralhadora (10), Tesla Coil (12) ou Shield Generator (15, escudo de 20 no grupo)." },
@@ -625,25 +626,41 @@
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(-0.42);
-    ctx.strokeStyle = "#2a1018";
-    ctx.lineWidth = Math.max(1.7, s * 0.13);
+    ctx.strokeStyle = "#0a0206";
+    ctx.lineWidth = Math.max(2.2, s * 0.16);
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(0, s * 0.44);
-    ctx.lineTo(0, -s * 0.4);
+    ctx.moveTo(0, s * 0.48);
+    ctx.lineTo(0, -s * 0.42);
     ctx.stroke();
+    ctx.strokeStyle = "#5a1020";
+    ctx.lineWidth = Math.max(1.1, s * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.4);
+    ctx.lineTo(0, -s * 0.36);
+    ctx.stroke();
+    ctx.shadowColor = "rgba(140, 10, 30, 0.9)";
+    ctx.shadowBlur = 8;
     ctx.fillStyle = color || "#c41e3a";
     ctx.beginPath();
-    ctx.moveTo(1.2, -s * 0.38);
-    ctx.quadraticCurveTo(s * 0.5, -s * 0.22, s * 0.06, s * 0.22);
-    ctx.quadraticCurveTo(s * 0.26, -s * 0.08, 1.2, -s * 0.16);
+    ctx.moveTo(1.2, -s * 0.4);
+    ctx.quadraticCurveTo(s * 0.55, -s * 0.18, s * 0.08, s * 0.26);
+    ctx.quadraticCurveTo(s * 0.28, -s * 0.02, 1.4, -s * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(10, 0, 4, 0.55)";
+    ctx.beginPath();
+    ctx.moveTo(2, -s * 0.28);
+    ctx.quadraticCurveTo(s * 0.32, -s * 0.1, s * 0.1, s * 0.08);
+    ctx.quadraticCurveTo(s * 0.18, -s * 0.06, 2, -s * 0.14);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = "#ffe4ea";
     ctx.lineWidth = Math.max(1, s * 0.07);
     ctx.beginPath();
-    ctx.moveTo(2, -s * 0.34);
-    ctx.quadraticCurveTo(s * 0.38, -s * 0.18, s * 0.1, s * 0.1);
+    ctx.moveTo(2.2, -s * 0.34);
+    ctx.quadraticCurveTo(s * 0.4, -s * 0.14, s * 0.12, s * 0.12);
     ctx.stroke();
     ctx.restore();
   };
@@ -753,7 +770,7 @@
     revolver: { id: "bankshot", name: "Ricochete", desc: "Os disparos têm penetração e ricochete." },
     saqueador: { id: "steal", name: "Roubo aéreo", desc: "Guarda as armas num cofre pessoal, até 6." },
     torreta: { id: "cannon", name: "Canhão automático", desc: "Cada inimigo abatido enquanto essa unidade estiver viva tem chance de dropar sucata." },
-    fantasma: { id: "fearshot", name: "Susto", desc: "Completamente incorpóreo: nada acerta." },
+    fantasma: { id: "vulto", name: "Vulto", desc: "Às vezes o corpo não está ali — deixa um vulto no lugar." },
     oficial: { id: "sidearm", name: "Pistola de comando", desc: "Mesma esteira do mensageiro: +30% de velocidade e dano com a velocidade." },
     bandeira: { id: "bannerblade", name: "Estandarte vivo", desc: "Ao causar dano, gera um buff aleatório no esquadrão." }
   };
