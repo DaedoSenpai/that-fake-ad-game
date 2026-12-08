@@ -23,6 +23,252 @@
       return 1 + (boss ? 0.02 : 0.05) * Math.max(0, level | 0);
     },
 
+    DOCTRINES: [
+      { id: "linha", inv: 1, name: "Linha de choque", blurb: "Infantaria e corredor nascem uns 12% a mais e andam 6% mais rápido." },
+      { id: "cobertura", inv: 2, name: "Cobertura morta", blurb: "Se a onda não tiver escudeiro nem ninho, entra um escudeiro." },
+      { id: "eclipse", inv: 3, name: "Eclipse", blurb: "A tela escurece. Sniper e sombra causam 12% a mais de dano." },
+      { id: "enxame", inv: 4, name: "Enxame", blurb: "Ninho, drone, parasita e kamikaze nascem uns 15% a mais." },
+      { id: "areia", inv: 5, name: "Areia quente", blurb: "Se o esquadrão ficar parado, o comandante perde um pouco de vida." },
+      { id: "ninho", inv: 6, name: "Ninho aberto", blurb: "De vez em quando entra mais um inimigo. Não entra enquanto tiver chefe vivo." },
+      { id: "ruido", inv: 7, name: "Ruído", blurb: "A habilidade ativa demora 14% a mais pra voltar. O tiro normal não muda." },
+      { id: "protocolo", inv: 8, name: "Protocolo", blurb: "Cerca de 1 em cada 5 entre infantaria, atirador e corredor já entra como elite." }
+    ],
+
+    NEMESIS: [
+      { id: "vespa", type: "nemesis_vespa", name: "Vespa", blurb: "Aparece numa onda aleatória e investe no comandante.", call: "A vespa entrou na onda." },
+      { id: "carrapato", type: "nemesis_carrapato", name: "Carrapato", blurb: "Aparece numa onda aleatória, gruda num soldado e suga a vida dele. Grudado, recupera 3% da vida a cada meio segundo.", call: "O carrapato entrou na onda." },
+      { id: "cigarra", type: "nemesis_cigarra", name: "Cigarra", blurb: "Aparece numa onda aleatória. Enquanto ela viver, o esquadrão anda 38% mais devagar.", call: "A cigarra entrou na onda." }
+    ],
+
+    ELITE_OF: {
+      infantaria: "fuzileiro_elite",
+      atirador: "batedor_elite",
+      corredor: "pistoleiro_elite"
+    },
+
+    hasDoctrine: function (level, id) {
+      var i;
+      level = level | 0;
+      for (i = 0; i < this.DOCTRINES.length; i++) {
+        if (this.DOCTRINES[i].id === id) return level >= this.DOCTRINES[i].inv;
+      }
+      return false;
+    },
+
+    doctrinesFor: function (level) {
+      var out = [];
+      var i;
+      level = level | 0;
+      for (i = 0; i < this.DOCTRINES.length; i++) {
+        if (level >= this.DOCTRINES[i].inv) out.push(this.DOCTRINES[i]);
+      }
+      return out;
+    },
+
+    newest: function (level) {
+      var list = this.doctrinesFor(level);
+      return list.length ? list[list.length - 1] : null;
+    },
+
+    eliteOf: function (type) {
+      return this.ELITE_OF[type] || "fuzileiro_elite";
+    },
+
+    isBossWave: function (wave) {
+      var i, t;
+      for (i = 0; wave && i < wave.length; i++) {
+        t = (wave[i] && wave[i].type) || "";
+        if (t.indexOf("chefe") === 0) return true;
+      }
+      return false;
+    },
+
+    dressWave: function (level, wave, rng) {
+      var out = [];
+      var i, pack, copy, eliteN, u, left, elite, hasCover;
+      var roll = rng || Math.random;
+      var boss = this.isBossWave(wave);
+      for (i = 0; wave && i < wave.length; i++) {
+        pack = wave[i];
+        if (!pack || !pack.type) continue;
+        copy = { type: pack.type, n: pack.n | 0 };
+        if (pack.qtyMul && pack.qtyMul !== 1) copy.qtyMul = pack.qtyMul;
+        if (copy.type.indexOf("chefe") !== 0) {
+          if (this.hasDoctrine(level, "linha") && (copy.type === "infantaria" || copy.type === "corredor")) {
+            copy.qtyMul = (copy.qtyMul || 1) * 1.12;
+          }
+          if (this.hasDoctrine(level, "enxame") && (copy.type === "ninho" || copy.type === "drone" || copy.type === "parasita" || copy.type === "kamikaze")) {
+            copy.qtyMul = (copy.qtyMul || 1) * 1.15;
+          }
+          if (this.hasDoctrine(level, "protocolo") && (copy.type === "infantaria" || copy.type === "atirador" || copy.type === "corredor") && copy.n > 0) {
+            eliteN = 0;
+            for (u = 0; u < copy.n; u++) if (roll() < 0.2) eliteN++;
+            if (eliteN > 0) {
+              left = copy.n - eliteN;
+              elite = { type: this.eliteOf(copy.type), n: eliteN };
+              if (copy.qtyMul && copy.qtyMul !== 1) elite.qtyMul = copy.qtyMul;
+              if (left > 0) {
+                copy.n = left;
+                out.push(copy);
+              }
+              out.push(elite);
+              continue;
+            }
+          }
+        }
+        out.push(copy);
+      }
+      if (!boss && this.hasDoctrine(level, "cobertura")) {
+        hasCover = false;
+        for (i = 0; i < out.length; i++) {
+          if (out[i].type === "escudeiro" || out[i].type === "ninho") hasCover = true;
+        }
+        if (!hasCover) out.push({ type: "escudeiro", n: 1 });
+      }
+      return out;
+    },
+
+    planNemesis: function (level, waveCount, rng) {
+      var trash, vi, wi, spec;
+      level = level | 0;
+      waveCount = waveCount | 0;
+      if (level <= 0 || waveCount < 2 || !this.NEMESIS.length) return null;
+      trash = waveCount - 1;
+      vi = Math.floor((rng ? rng() : Math.random()) * this.NEMESIS.length);
+      if (vi < 0) vi = 0;
+      if (vi >= this.NEMESIS.length) vi = this.NEMESIS.length - 1;
+      wi = Math.floor((rng ? rng() : Math.random()) * trash);
+      if (wi < 0) wi = 0;
+      if (wi >= trash) wi = trash - 1;
+      spec = this.NEMESIS[vi];
+      return { id: spec.id, type: spec.type, name: spec.name, blurb: spec.blurb, call: spec.call, wave: wi };
+    },
+
+    nemesisById: function (id) {
+      var i;
+      for (i = 0; i < this.NEMESIS.length; i++) {
+        if (this.NEMESIS[i].id === id) return this.NEMESIS[i];
+      }
+      return null;
+    },
+
+    doctrineDmgMul: function (level, type) {
+      if (this.hasDoctrine(level, "eclipse") && (type === "sniper" || type === "sombra")) return 1.12;
+      return 1;
+    },
+
+    doctrineSpeedMul: function (level, type) {
+      if (this.hasDoctrine(level, "linha") && (type === "infantaria" || type === "corredor")) return 1.06;
+      return 1;
+    },
+
+    cdMul: function (level) {
+      return this.hasDoctrine(level, "ruido") ? 1.14 : 1;
+    },
+
+    heatDue: function (level, stillFor) {
+      return this.hasDoctrine(level, "areia") && stillFor >= 1.2;
+    },
+
+    reinforceDue: function (level, acc, bossAlive, cinematic) {
+      if (!this.hasDoctrine(level, "ninho")) return false;
+      if (bossAlive || cinematic) return false;
+      return acc >= 14;
+    },
+
+    reinforcePick: function (types, rng) {
+      var i;
+      if (!types || !types.length) return "";
+      i = Math.floor(((rng ? rng() : Math.random())) * types.length);
+      if (i < 0) i = 0;
+      if (i >= types.length) i = types.length - 1;
+      return types[i];
+    },
+
+    stageTrashTypes: function (state) {
+      var stage = (G.STAGES || [])[state.stageIndex] || null;
+      var waves = (state.stageWaves && state.stageWaves.length) ? state.stageWaves : ((stage && stage.waves) || []);
+      var seen = {};
+      var out = [];
+      var w, p, t;
+      for (w = 0; w < waves.length; w++) {
+        if (!waves[w]) continue;
+        if (w === waves.length - 1 && this.isBossWave(waves[w])) continue;
+        for (p = 0; p < waves[w].length; p++) {
+          t = waves[w][p] && waves[w][p].type;
+          if (!t || t.indexOf("chefe") === 0 || seen[t]) continue;
+          seen[t] = 1;
+          out.push(t);
+        }
+      }
+      return out;
+    },
+
+    tickField: function (state, dt) {
+      var level, squad, spd, cmd, ui, boss, list, waveNow, kind, ei, en;
+      if (!state || !state.run || !(dt > 0)) return;
+      if (state.defeat || state.paused || state.stageIntro || state.stageOutro || state.bossCutscene || state.waitingClear) return;
+      level = state.run.invasion | 0;
+      if (level <= 0) return;
+      if (this.hasDoctrine(level, "areia")) {
+        squad = state.squad;
+        spd = 0;
+        if (squad) spd = Math.hypot(squad.vx || 0, squad.vy || 0);
+        if (spd < 8) state.run.stillFor = (state.run.stillFor || 0) + dt;
+        else state.run.stillFor = 0;
+        if (this.heatDue(level, state.run.stillFor || 0)) {
+          state.run.stillFor = 0;
+          cmd = null;
+          for (ui = 0; state.units && ui < state.units.length; ui++) {
+            if (state.units[ui].commander && state.units[ui].hp > 0) {
+              cmd = state.units[ui];
+              break;
+            }
+          }
+          if (cmd && G.combat && G.combat.hurt) {
+            G.combat.hurt(state, cmd, Math.max(1, cmd.maxHp * 0.02), cmd.x, cmd.y);
+            if (G.burst) G.burst(state, cmd.x, cmd.y, "#ff7a32", 8, 50);
+          }
+        }
+      }
+      if (this.hasDoctrine(level, "ninho")) {
+        state.run.reinforceT = (state.run.reinforceT || 0) + dt;
+        boss = false;
+        for (ei = 0; state.enemies && ei < state.enemies.length; ei++) {
+          en = state.enemies[ei];
+          if (en.hp > 0 && en.def && en.def.boss) {
+            boss = true;
+            break;
+          }
+        }
+        list = (state.stageWaves && state.stageWaves.length) ? state.stageWaves : (((G.STAGES || [])[state.stageIndex] || {}).waves);
+        waveNow = list && list[state.waveIndex];
+        if (waveNow && this.isBossWave(waveNow)) boss = true;
+        if (this.reinforceDue(level, state.run.reinforceT, boss, this.cinematic(state))) {
+          state.run.reinforceT = 0;
+          kind = this.reinforcePick(this.stageTrashTypes(state), Math.random);
+          if (kind && state.spawnQueue) state.spawnQueue.push({ type: kind });
+        }
+      }
+    },
+
+    drawEclipse: function (ctx, state) {
+      var w, h, g;
+      if (!ctx || !state || state.mode !== "play") return;
+      if (!this.hasDoctrine((state.run && state.run.invasion) | 0, "eclipse")) return;
+      w = state.W || 0;
+      h = state.H || 0;
+      if (!(w > 0) || !(h > 0)) return;
+      ctx.save();
+      g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.18, w / 2, h / 2, Math.max(w, h) * 0.72);
+      g.addColorStop(0, "rgba(4, 6, 16, 0)");
+      g.addColorStop(0.55, "rgba(4, 6, 16, 0.18)");
+      g.addColorStop(1, "rgba(2, 3, 10, 0.5)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    },
+
     selected: function () {
       return (G.save.data && G.save.data.invasion) | 0;
     },
@@ -155,6 +401,16 @@
         if (fireMul !== 1 && (e.def.fire || 0) > 0) e.def.fire *= fireMul;
         if (spdMul !== 1 && (e.def.speed || 0) > 0) e.def.speed *= spdMul;
         e.def._invScaled = true;
+      }
+      var extraDmg = this.doctrineDmgMul(level, e.type);
+      var extraSpd = this.doctrineSpeedMul(level, e.type);
+      if (extraDmg !== 1 || extraSpd !== 1) {
+        if (!e.def._invScaled) {
+          e.def = Object.assign({}, e.def);
+          e.def._invScaled = true;
+        }
+        if (extraDmg !== 1 && (e.def.dmg || 0) > 0) e.def.dmg *= extraDmg;
+        if (extraSpd !== 1 && (e.def.speed || 0) > 0) e.def.speed *= extraSpd;
       }
       e._invStamped = true;
       var twoBar = this.wantsTwoBars(state, e);

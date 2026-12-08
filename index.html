@@ -70,6 +70,13 @@
             </div>
           </div>
         </div>
+        <div id="nemesis-lab" class="nemesis-lab" hidden>
+          <p class="kicker">Nemesis</p>
+          <button id="lab-vespa" class="btn" type="button">Vespa</button>
+          <button id="lab-carrapato" class="btn" type="button">Carrapato</button>
+          <button id="lab-cigarra" class="btn" type="button">Cigarra</button>
+          <button id="lab-clear" class="btn" type="button">Limpar</button>
+        </div>
         <div id="active-bar"></div>
         <div id="buff-tray" class="hidden" aria-label="Buffs ativos"></div>
       </div>
@@ -200,7 +207,7 @@
 
           <div class="debug-sec">
             <p class="kicker">Teste de luta</p>
-            <p class="debug-hint">Escolhe fase e invasão. “Só o chefe” pula as ondas. Cheats valem só neste teste.</p>
+            <p class="debug-hint">Escolhe fase e invasão. “Só o chefe” pula as ondas. “Arena vazia” não tem onda: o menu da luta solta vespa, carrapato e cigarra. Cheats valem só neste teste.</p>
             <p id="debug-fight-label" class="debug-fight-label"></p>
             <div class="debug-field">
               <p class="kicker">Fase</p>
@@ -229,6 +236,7 @@
             <div class="debug-actions">
               <button id="dbg-stage" class="btn" type="button">Jogar a fase</button>
               <button id="dbg-boss" class="btn primary" type="button">Só o chefe</button>
+              <button id="dbg-sandbox" class="btn" type="button">Arena vazia</button>
             </div>
           </div>
 

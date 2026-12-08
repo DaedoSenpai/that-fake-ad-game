@@ -109,12 +109,58 @@
     return { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
   }
 
+  function rateLimitMessage(res) {
+    var reset = Number(res.headers.get("x-ratelimit-reset") || 0);
+    var retry = Number(res.headers.get("retry-after") || 0);
+    var waitSec = 0;
+    if (retry > 0) waitSec = retry;
+    else if (reset > 0) waitSec = Math.max(0, reset - Math.floor(Date.now() / 1000));
+    var mins = Math.max(1, Math.ceil(waitSec / 60));
+    if (waitSec > 0) {
+      return "O GitHub limitou a lista deste IP. Abre pelo Jogar.bat e clica em verificar de novo: ele baixa o jogo inteiro sozinho. O save não mexe. Se preferir esperar, tenta em uns " + mins + " min.";
+    }
+    return "O GitHub limitou a lista deste IP. Abre pelo Jogar.bat e clica em verificar de novo: ele baixa o jogo inteiro sozinho. O save não mexe.";
+  }
+
   function githubGet(url) {
     return fetch(url, { headers: apiHeaders(), cache: "no-store" }).then(function (res) {
-      if (res.status === 403) throw new Error("O GitHub limitou as consultas. Espera um pouco e tenta de novo.");
+      if (res.status === 403 || res.status === 429) throw new Error(rateLimitMessage(res));
       if (res.status === 404) throw new Error("Não achei o repositório público no GitHub.");
       if (!res.ok) throw new Error("Falha ao falar com o GitHub (" + res.status + ").");
       return res.json();
+    });
+  }
+
+  var TREE_CACHE_KEY = "tfag-gh-tree:" + OWNER + "/" + REPO + "@" + BRANCH;
+  var TREE_CACHE_MS = 15 * 60 * 1000;
+
+  function readTreeCache() {
+    try {
+      var raw = sessionStorage.getItem(TREE_CACHE_KEY);
+      if (!raw) return null;
+      var pack = JSON.parse(raw);
+      if (!pack || !pack.at || !pack.tree) return null;
+      if (Date.now() - pack.at > TREE_CACHE_MS) return null;
+      return pack.tree;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function writeTreeCache(tree) {
+    try {
+      sessionStorage.setItem(TREE_CACHE_KEY, JSON.stringify({ at: Date.now(), tree: tree }));
+    } catch (err) {}
+  }
+
+  function fetchRepoTree() {
+    var cached = readTreeCache();
+    if (cached) return Promise.resolve(cached);
+    var url = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/git/trees/" + BRANCH + "?recursive=1";
+    return githubGet(url).then(function (tree) {
+      if (tree.truncated) throw new Error("A arvore do GitHub veio cortada.");
+      writeTreeCache(tree);
+      return tree;
     });
   }
 
@@ -223,8 +269,29 @@
   }
 
   function rawUrl(rel) {
-    return "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/" + BRANCH + "/" +
-      unixPath(rel).split("/").map(encodeURIComponent).join("/");
+    var path = unixPath(rel).split("/").map(encodeURIComponent).join("/");
+    return "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/" + BRANCH + "/" + path;
+  }
+
+  function cdnUrl(rel) {
+    return "https://cdn.jsdelivr.net/gh/" + OWNER + "/" + REPO + "@" + BRANCH + "/" + unixPath(rel);
+  }
+
+  function fetchRemoteFile(rel) {
+    var primary = rawUrl(rel);
+    var fallback = cdnUrl(rel);
+    return fetch(primary, { cache: "no-store", headers: { "User-Agent": UA } }).then(function (res) {
+      if (res.ok) return res.arrayBuffer();
+      return fetch(fallback, { cache: "no-store" }).then(function (res2) {
+        if (!res2.ok) throw new Error("HTTP " + res.status);
+        return res2.arrayBuffer();
+      });
+    }).catch(function () {
+      return fetch(fallback, { cache: "no-store" }).then(function (res2) {
+        if (!res2.ok) throw new Error("HTTP " + res2.status);
+        return res2.arrayBuffer();
+      });
+    });
   }
 
   function ensureDir(root, parts, create) {
@@ -282,8 +349,7 @@
 
   function buildPlanFromHandle(root) {
     return cleanJunk(root).then(function (cleaned) {
-      return githubGet("https://api.github.com/repos/" + OWNER + "/" + REPO + "/git/trees/" + BRANCH + "?recursive=1").then(function (tree) {
-      if (tree.truncated) throw new Error("A arvore do GitHub veio cortada.");
+      return fetchRepoTree().then(function (tree) {
       var entries = (tree.tree || []).filter(function (entry) {
         return entry.type === "blob" && !skipPath(entry.path);
       });
@@ -429,10 +495,7 @@
       var rel = unixPath(files[i++].path);
       showStatus("Baixando", i + "/" + files.length + " · " + rel, []);
       bumpLoader(40 + (i / Math.max(1, files.length)) * 60, "BAIXANDO");
-      return fetch(rawUrl(rel), { cache: "no-store", headers: { "User-Agent": UA } }).then(function (res) {
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        return res.arrayBuffer();
-      }).then(function (buf) {
+      return fetchRemoteFile(rel).then(function (buf) {
         return writeLocalFile(root, rel, buf);
       }).then(function () {
         updated.push(rel);
@@ -487,6 +550,22 @@
     });
   }
 
+  function serverApplyZip() {
+    return apiRoot().then(function (base) {
+      if (base == null) throw new Error("Servidor local não está no ar.");
+      return fetch((base || "") + "/api/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apply: true, zip: true })
+      }).then(function (res) {
+        return res.json().then(function (data) {
+          if (!res.ok || data.ok === false) throw new Error(data.error || "Não deu pra baixar.");
+          return data;
+        });
+      });
+    });
+  }
+
   function renderPlan(plan) {
     pendingPlan = plan;
     var download = asList(plan.download);
@@ -501,7 +580,7 @@
     if (keep.length) rows.push(["Mantidos nesta máquina", String(keep.length)]);
     if (cleaned.length) rows.push(["Lixo removido", cleaned.join(", ")]);
     if (download.length || migrate.length) {
-      showStatus("Atualização disponível", "O GitHub tem arquivos novos. Se a sua pasta ainda for a antiga (sem aliados/inimigos/cenarios), eu reorganizo as imagens. O save não mexe.", rows.concat(
+      showStatus("O jogo possui atualizações", "", rows.concat(
         download.slice(0, 6).map(function (item) {
           return ["Baixar", item.path || item];
         }).concat(migrate.slice(0, 4).map(function (item) {
@@ -547,6 +626,9 @@
     if (failed.length && !updated.length && !migrated.length) {
       showStatus("Não deu pra atualizar", "O GitHub respondeu, mas a pasta não recebeu os arquivos.", rows);
       setHint("Falha ao baixar.");
+    } else if (result.viaZip) {
+      showStatus("Atualizado", "A lista do GitHub bateu no limite. O jogo inteiro entrou na pasta. O save não mexe. Recarrega pra valer.", rows);
+      setHint("Atualizado. Recarrega a página.");
     } else {
       showStatus("Atualizado", (updated.length || migrated.length) ? "Pronto. Recarrega pra valer — as imagens antigas também entram nas pastas novas." : "Nada pra baixar.", rows);
       setHint((updated.length || migrated.length) ? "Atualizado. Recarrega a página." : "Tudo atualizado.");
@@ -580,7 +662,15 @@
       if (ok) return serverCheck();
       showStatus("Pasta do jogo", "Escolhe a pasta onde está o index.html pra eu comparar e substituir os arquivos.", []);
       return pickGameFolder().then(buildPlanFromHandle);
-    }).then(renderPlan).catch(function (err) {
+    }).then(function (plan) {
+      if (plan && plan.rateLimited) {
+        showStatus("baixando jogo completo", "", []);
+        setHint("baixando jogo completo");
+        startLoader("baixando jogo completo");
+        return serverApplyZip().then(renderApply);
+      }
+      renderPlan(plan);
+    }).catch(function (err) {
       pendingPlan = null;
       showStatus("Não deu pra verificar", err && err.message ? err.message : String(err), []);
       setHint("Não deu pra verificar.");

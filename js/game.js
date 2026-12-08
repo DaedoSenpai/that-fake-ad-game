@@ -194,10 +194,42 @@
     };
   };
 
+  function plasticEase(t) {
+    t = Math.max(0, Math.min(1, t));
+    return t * t * (3 - 2 * t);
+  }
+
+  function plasticEaseIn(t) {
+    t = Math.max(0, Math.min(1, t));
+    return t * t * t;
+  }
+
+  function plasticEaseOut(t) {
+    t = Math.max(0, Math.min(1, t));
+    var u = 1 - t;
+    return 1 - u * u * u;
+  }
+
+  G.stageGateIris = function (state) {
+    if (!state) return 0;
+    if (state.stageOutro) {
+      if (state.stageOutro.phase === "close") return Math.max(0, Math.min(1, state.stageOutro.iris || 0));
+      if (state.stageOutro.phase === "black" || state.stageOutro.phase === "fade") return 1;
+    }
+    if (state.stageIntro && state.stageIntro.iris != null) {
+      return Math.max(0, Math.min(1, state.stageIntro.iris));
+    }
+    if (state.stageGate && state.stageGate.iris != null) {
+      return Math.max(0, Math.min(1, state.stageGate.iris));
+    }
+    return 0;
+  };
+
   G.stageTransitionBusy = function (state) {
     if (!state) return false;
     if (state.stageIntro) return true;
-    if (state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "fade")) return true;
+    if (state.stageOutro && (state.stageOutro.phase === "close" || state.stageOutro.phase === "black" || state.stageOutro.phase === "fade" || state.stageOutro.phase === "march")) return true;
+    if (G.stageGateIris(state) > 0.02) return true;
     return false;
   };
 
@@ -221,21 +253,24 @@
     if (preferReducedMotion()) {
       placeSquadAt(state, cx, cy);
       state.stageIntro = null;
+      state.stageGate = null;
       return false;
     }
     var fromY = field.y1 + 120;
     placeSquadAt(state, cx, fromY);
+    state.stageGate = { iris: 1 };
     state.stageIntro = {
       t: 0,
       phase: "hold",
       holdMax: 1.05,
-      enterMax: 1.2,
+      enterMax: 1.25,
       cx: cx,
       cy: cy,
       fromY: fromY,
       stageIndex: state.stageIndex | 0,
       bar: 1,
-      cardA: 0
+      cardA: 0,
+      iris: 1
     };
     state.banner = null;
     return true;
@@ -245,10 +280,14 @@
     if (!state.stageIntro) return;
     placeSquadAt(state, state.stageIntro.cx, state.stageIntro.cy);
     state.stageIntro = null;
+    state.stageGate = null;
     if (state._pendingStageWave) {
       state._pendingStageWave = false;
       var customBoss = state.debugFight && state.debugOpts && state.debugOpts.bossType;
-      if (customBoss) {
+      var sandboxIntro = state.debugFight && state.debugOpts && state.debugOpts.sandbox;
+      if (sandboxIntro) {
+        state.spawnQueue = [];
+      } else if (customBoss) {
         state.spawnQueue = [];
         queueSpawn(state, customBoss);
         state.spawnTimer = 0.15;
@@ -265,7 +304,9 @@
     intro.t += dt;
     if (intro.phase === "hold") {
       intro.bar = 1;
-      intro.cardA = Math.min(1, intro.t / 0.25);
+      intro.iris = 1;
+      if (state.stageGate) state.stageGate.iris = 1;
+      intro.cardA = Math.min(1, plasticEaseOut(intro.t / 0.32));
       if (intro.t >= (intro.holdMax || 1.05)) {
         intro.phase = "enter";
         intro.t = 0;
@@ -273,8 +314,11 @@
       return;
     }
     if (intro.phase === "enter") {
-      var k = Math.min(1, intro.t / Math.max(0.05, intro.enterMax || 1.2));
-      var ease = k * k * (3 - 2 * k);
+      var k = Math.min(1, intro.t / Math.max(0.05, intro.enterMax || 1.25));
+      var ease = plasticEase(k);
+      var open = plasticEaseOut(Math.max(0, Math.min(1, (k - 0.08) / 0.72)));
+      intro.iris = 1 - open;
+      if (state.stageGate) state.stageGate.iris = intro.iris;
       state.squad.x = intro.cx;
       state.squad.y = intro.fromY + (intro.cy - intro.fromY) * ease;
       state.squad.lx = state.squad.x;
@@ -286,9 +330,9 @@
         u.y += (state.squad.y - u.y) * Math.min(1, dt * 12);
         u.rot = -Math.PI / 2;
       }
-      intro.cardA = Math.max(0, 1 - Math.max(0, k - 0.2) / 0.4);
-      intro.bar = Math.max(0, 1 - Math.max(0, k - 0.35) / 0.55);
-      if (k >= 1 || intro.t >= (intro.enterMax || 1.2) + 0.35) finishStageIntro(state);
+      intro.cardA = Math.max(0, 1 - Math.max(0, k - 0.18) / 0.38);
+      intro.bar = Math.max(0, 1 - Math.max(0, k - 0.3) / 0.55);
+      if (k >= 1 || intro.t >= (intro.enterMax || 1.25) + 0.35) finishStageIntro(state);
     }
   }
 
@@ -322,6 +366,14 @@
     var list = state.stageWaves && state.stageWaves.length ? state.stageWaves : stage.waves;
     var wave = list[state.waveIndex];
     if (!wave) return;
+    var level = (state.run && state.run.invasion) | 0;
+    var fresh = null;
+    var bossWave = false;
+    if (G.invasion && G.invasion.dressWave) wave = G.invasion.dressWave(level, wave, Math.random);
+    if (G.invasion && G.invasion.isBossWave) bossWave = G.invasion.isBossWave(wave);
+    if (!bossWave && state.run && state.run.nemesis && state.run.nemesisWave === state.waveIndex && G.invasion && G.invasion.nemesisById) {
+      fresh = G.invasion.nemesisById(state.run.nemesis);
+    }
     state.spawnQueue = [];
     for (var i = 0; i < wave.length; i++) {
       var pack = wave[i];
@@ -331,13 +383,17 @@
         n = Math.max(1, Math.round(n * ((G.resolutionInfo(state).waveMul) || 2)));
         if (G.invasion) n = Math.max(1, Math.round(n * G.invasion.spawnMul((state.run && state.run.invasion) | 0)));
         n = Math.max(1, Math.round(n * 1.3));
+        if (pack.qtyMul && pack.qtyMul !== 1) n = Math.max(1, Math.round(n * pack.qtyMul));
       }
       for (var k = 0; k < n; k++) {
         queueSpawn(state, pack.type);
       }
     }
+    if (fresh && fresh.type) queueSpawn(state, fresh.type);
     state.spawnTimer = 0.15;
-    state.banner = { text: "Onda " + (state.waveIndex + 1), t: 1.4 };
+    state.banner = fresh
+      ? { text: fresh.call || fresh.blurb, t: 1.8 }
+      : { text: "Onda " + (state.waveIndex + 1), t: 1.4 };
     G.audio.wave();
   }
 
@@ -434,7 +490,8 @@
             bossType: opts.bossType || "",
             dmgMul: Math.max(1, opts.dmgMul | 0),
             god: !!opts.god,
-            startArchives: !!opts.startArchives
+            startArchives: !!opts.startArchives,
+            sandbox: !!opts.sandbox
           }
         : null;
       if (state.debugFight && opts.invasion != null) {
@@ -444,6 +501,7 @@
         if (inv > invMax) inv = invMax;
         state.run.invasion = inv;
       }
+      if (state.debugFight && opts.sandbox) state.run.invasion = 0;
       var maxStage = Math.max(0, G.STAGES.length - 1);
       state.stageIndex = Math.max(0, Math.min(maxStage, opts.stageIndex | 0));
       state.units = [];
@@ -519,7 +577,21 @@
     startStage: function (state) {
       var stage = G.STAGES[state.stageIndex];
       var wave = 0;
+      if (state.run) {
+        state.run.nemesis = "";
+        state.run.nemesisWave = -1;
+        state.run.stillFor = 0;
+        state.run.reinforceT = 0;
+      }
+      state.cicadaSlow = 0;
       state.stageWaves = rollStageWaves(stage);
+      if (state.run && G.invasion && G.invasion.planNemesis && (state.run.invasion | 0) > 0) {
+        var nemPlan = G.invasion.planNemesis(state.run.invasion, state.stageWaves.length, Math.random);
+        if (nemPlan) {
+          state.run.nemesis = nemPlan.id;
+          state.run.nemesisWave = nemPlan.wave;
+        }
+      }
       if (state.debugFight && state.debugOpts && state.debugOpts.lastWave && state.stageWaves.length) {
         wave = state.stageWaves.length - 1;
       }
@@ -607,7 +679,13 @@
         state.units[rs].raidCheatUsed = false;
       }
       state._pendingStageWave = true;
-      if (!beginStageIntro(state)) {
+      var sandbox = state.debugFight && state.debugOpts && state.debugOpts.sandbox;
+      if (sandbox) {
+        state._pendingStageWave = false;
+        placeSquadAt(state, (field.x0 + field.x1) / 2, (field.y0 + field.y1) / 2);
+        state.spawnQueue = [];
+        state.banner = { text: "Arena vazia", t: 1.4 };
+      } else if (!beginStageIntro(state)) {
         state._pendingStageWave = false;
         if (customBoss) {
           placeSquadAt(state, (field.x0 + field.x1) / 2, (field.y0 + field.y1) / 2);
@@ -632,7 +710,7 @@
         if (
           !state.defeat &&
           !state.bossCutscene &&
-          !(state.stageOutro && state.stageOutro.phase === "march") &&
+          !(state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "close" || state.stageOutro.phase === "black")) &&
           !(state.stageIntro && state.stageIntro.phase === "enter")
         ) {
           G.clampPlay(state.squad, state);
@@ -668,8 +746,11 @@
       G.combat.update(state, dt);
       if (!state.defeat) G.audio.sync(state, dt);
       if (state.defeat) return "play";
+      if (G.invasion && G.invasion.tickField) G.invasion.tickField(state, dt);
 
+      var sandboxHold = state.debugFight && state.debugOpts && state.debugOpts.sandbox;
       if (
+        !sandboxHold &&
         !state.spawnQueue.length &&
         !state.waitingClear &&
         !state.stageOutro &&
@@ -741,51 +822,54 @@
             state.vacuumLoot = false;
           }
         } else if (outro.phase === "wait") {
-          if (outro.t >= 0.55) {
-            var fieldOut = G.playfield(state);
+          if (outro.t >= 0.45) {
             if (preferReducedMotion()) {
-              outro.phase = "fade";
+              outro.phase = "black";
               outro.t = 0;
-              outro.fadeMax = 0.55;
+              outro.blackMax = 0.2;
+              outro.iris = 1;
+              state.stageGate = { iris: 1 };
             } else {
-              outro.phase = "march";
+              outro.phase = "close";
               outro.t = 0;
-              outro.step = 520;
-              outro.exitY = fieldOut.y0 - 110;
+              outro.closeMax = 0.92;
+              outro.iris = 0;
               outro.bar = 0;
               outro.cardA = 0;
+              state.camZoomTo = Math.max(state.camZoomTo || 1, 1.06);
             }
           }
-        } else if (outro.phase === "march") {
-          var step = (outro.step || 520) * dt;
-          state.squad.y -= step;
-          state.squad.lx = state.squad.x;
-          state.squad.ly = state.squad.y;
-          for (var ui = 0; ui < state.units.length; ui++) {
-            state.units[ui].y -= step;
-            state.units[ui].rot = -Math.PI / 2;
-          }
-          if (state.minions) {
-            for (var mi = 0; mi < state.minions.length; mi++) state.minions[mi].y -= step;
-          }
-          if (state.deploys) {
-            for (var di = 0; di < state.deploys.length; di++) state.deploys[di].y -= step;
-          }
-          outro.bar = Math.min(1, outro.t / 0.45);
-          outro.cardA = 0;
-          var marchDone = state.squad.y <= outro.exitY || outro.t >= 2.4;
-          if (marchDone) {
-            outro.phase = "fade";
+        } else if (outro.phase === "close") {
+          var ck = Math.min(1, outro.t / Math.max(0.05, outro.closeMax || 0.92));
+          outro.iris = plasticEaseIn(ck);
+          if (state.stageGate) state.stageGate.iris = outro.iris;
+          else state.stageGate = { iris: outro.iris };
+          outro.bar = Math.min(1, outro.iris * 1.15);
+          if (ck >= 1) {
+            outro.phase = "black";
             outro.t = 0;
-            outro.fadeMax = (state.stageIndex | 0) + 1 >= G.STAGES.length ? 0.7 : 0.45;
-            outro.bar = 1;
-            outro.cardA = 0;
+            outro.blackMax = 0.38;
+            outro.iris = 1;
+            state.stageGate = { iris: 1 };
+            state.camZoomTo = 1;
+          }
+        } else if (outro.phase === "black") {
+          outro.iris = 1;
+          if (state.stageGate) state.stageGate.iris = 1;
+          if (outro.t >= (outro.blackMax || 0.38)) {
+            state.stageOutro = null;
+            state.vacuumLoot = false;
+            state.stageGate = { iris: 1 };
+            return "stageClear";
           }
         } else if (outro.phase === "fade") {
-          outro.bar = Math.min(1, Math.max(outro.bar || 0, outro.t / Math.max(0.2, (outro.fadeMax || 0.45) * 0.45)));
+          outro.iris = Math.min(1, Math.max(outro.iris || 0, outro.t / Math.max(0.2, (outro.fadeMax || 0.45))));
+          if (state.stageGate) state.stageGate.iris = outro.iris;
+          else state.stageGate = { iris: outro.iris };
           if (outro.t >= (outro.fadeMax || 0.45)) {
             state.stageOutro = null;
             state.vacuumLoot = false;
+            state.stageGate = { iris: 1 };
             return "stageClear";
           }
         }
@@ -922,8 +1006,44 @@
     ctx.restore();
   }
 
+  G.drawStageGate = function (ctx, state) {
+    if (!state || !ctx) return;
+    var iris = G.stageGateIris(state);
+    if (iris < 0.008) return;
+    var W = state.W || 0;
+    var H = state.H || 0;
+    if (W < 8 || H < 8) return;
+    var cx = W * 0.5;
+    var cy = H * 0.5;
+    var maxR = Math.sqrt(cx * cx + cy * cy) * 1.08;
+    var hole = maxR * (1 - iris);
+    ctx.save();
+    ctx.fillStyle = "#020308";
+    if (hole < 1.5) {
+      ctx.globalAlpha = Math.min(1, 0.92 + iris * 0.08);
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.moveTo(cx + hole, cy);
+      ctx.ellipse(cx, cy, hole * 1.08, hole * 0.78, 0, 0, Math.PI * 2, true);
+      ctx.fill("evenodd");
+      ctx.globalCompositeOperation = "source-over";
+      var rim = ctx.createRadialGradient(cx, cy, Math.max(1, hole * 0.72), cx, cy, hole * 1.12);
+      rim.addColorStop(0, "rgba(2, 3, 8, 0)");
+      rim.addColorStop(0.72, "rgba(2, 3, 8, 0)");
+      rim.addColorStop(1, "rgba(2, 3, 8, " + (0.55 + iris * 0.35) + ")");
+      ctx.fillStyle = rim;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, hole * 1.12, hole * 0.82, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
   G.drawStageLetterbox = function (ctx, state) {
     if (!state || !ctx) return;
+    G.drawStageGate(ctx, state);
     var outro = state.stageOutro;
     var intro = state.stageIntro;
     var bar = 0;
@@ -931,37 +1051,39 @@
     var stageIndex = state.stageIndex | 0;
     var showCard = false;
     var pulse = state.time || 0;
-    if (outro && (outro.phase === "march" || outro.phase === "fade")) {
-      bar = Math.max(0, Math.min(1, outro.bar || 0));
+    var gate = G.stageGateIris(state);
+    if (outro && (outro.phase === "close" || outro.phase === "black" || outro.phase === "fade" || outro.phase === "march")) {
+      bar = Math.max(0, Math.min(1, outro.bar || gate || 0));
     } else if (intro) {
       bar = Math.max(0, Math.min(1, intro.bar || 0));
       cardA = Math.max(0, Math.min(1, intro.cardA || 0));
       stageIndex = intro.stageIndex != null ? intro.stageIndex : stageIndex;
-      showCard = cardA > 0.02;
-    } else {
+      showCard = cardA > 0.02 && gate > 0.55;
+    } else if (gate < 0.02) {
       return;
     }
     var W = state.W || 0;
     var H = state.H || 0;
     if (W < 8 || H < 8) return;
-    var band = Math.round(H * (0.11 + bar * 0.07));
-    var topH = band * bar;
-    var botH = band * bar;
-    if (bar > 0.01) {
-      ctx.save();
-      var topGrad = ctx.createLinearGradient(0, 0, 0, topH + 18);
-      topGrad.addColorStop(0, "rgba(3, 5, 10, " + (0.97 * bar) + ")");
-      topGrad.addColorStop(0.72, "rgba(6, 8, 14, " + (0.88 * bar) + ")");
-      topGrad.addColorStop(1, "rgba(6, 8, 14, 0)");
-      ctx.fillStyle = topGrad;
-      ctx.fillRect(0, 0, W, topH + 18);
-      var botGrad = ctx.createLinearGradient(0, H - botH - 18, 0, H);
-      botGrad.addColorStop(0, "rgba(6, 8, 14, 0)");
-      botGrad.addColorStop(0.28, "rgba(6, 8, 14, " + (0.88 * bar) + ")");
-      botGrad.addColorStop(1, "rgba(3, 5, 10, " + (0.97 * bar) + ")");
-      ctx.fillStyle = botGrad;
-      ctx.fillRect(0, H - botH - 18, W, botH + 20);
-      ctx.restore();
+    if (intro && bar > 0.01 && gate < 0.98) {
+      var band = Math.round(H * (0.1 + bar * 0.06));
+      var topH = band * bar * (1 - gate * 0.35);
+      var botH = band * bar * (1 - gate * 0.35);
+      if (topH > 1) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - gate);
+        var topGrad = ctx.createLinearGradient(0, 0, 0, topH + 18);
+        topGrad.addColorStop(0, "rgba(3, 5, 10, 0.95)");
+        topGrad.addColorStop(1, "rgba(6, 8, 14, 0)");
+        ctx.fillStyle = topGrad;
+        ctx.fillRect(0, 0, W, topH + 18);
+        var botGrad = ctx.createLinearGradient(0, H - botH - 18, 0, H);
+        botGrad.addColorStop(0, "rgba(6, 8, 14, 0)");
+        botGrad.addColorStop(1, "rgba(3, 5, 10, 0.95)");
+        ctx.fillStyle = botGrad;
+        ctx.fillRect(0, H - botH - 18, W, botH + 20);
+        ctx.restore();
+      }
     }
     if (!showCard || cardA < 0.02) return;
     var stage = G.STAGES[stageIndex] || { name: "—" };

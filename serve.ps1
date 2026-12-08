@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $Owner = "DaedoSenpai"
@@ -158,7 +158,7 @@ function Invoke-GitHubGet([string]$Url) {
     $msg = $_.Exception.Message
     $detail = ""
     if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $detail = $_.ErrorDetails.Message }
-    if ($msg -match "403" -or $detail -match "rate limit") {
+    if ($msg -match "403|429" -or $detail -match "rate limit|API rate limit") {
       throw "O GitHub limitou as consultas. Espera um pouco e tenta de novo."
     }
     if ($msg -match "404" -or $detail -match "Not Found") {
@@ -300,6 +300,54 @@ function Apply-UpdateFromZip {
     if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
   }
   return $updated
+}
+
+function Test-DirtyGit {
+  if (-not (Test-DevTree)) { return $false }
+  try {
+    $out = & git -C $Root status --porcelain 2>$null
+    if ($LASTEXITCODE -ne 0) { return $true }
+    return [bool]($out)
+  } catch {
+    return $true
+  }
+}
+
+function Invoke-ZipFallback {
+  $cleaned = @(Remove-UpdateJunk)
+  $updated = @(Apply-UpdateFromZip)
+  $migrated = New-Object System.Collections.ArrayList
+  $n = Repair-LegacyImages
+  if ($n -gt 0) { [void]$migrated.Add("img/* (pasta antiga)") }
+  return @{
+    ok = $true
+    viaZip = $true
+    updated = @($updated)
+    migrated = $migrated.ToArray()
+    failed = @()
+    keepLocal = @()
+    same = 0
+    cleaned = $cleaned
+  }
+}
+
+function Write-ZipFallback($Context) {
+  if (Test-DirtyGit) {
+    Write-HttpText $Context 500 "application/json; charset=utf-8" (ConvertTo-JsonText @{
+      ok = $false
+      error = "O GitHub limitou a lista. Esta pasta tem alteração local no git, então o botão não substitui os arquivos. Atualiza com git pull."
+    })
+    return
+  }
+  try {
+    $result = Invoke-ZipFallback
+    Write-HttpText $Context 200 "application/json; charset=utf-8" (ConvertTo-JsonText $result)
+  } catch {
+    Write-HttpText $Context 500 "application/json; charset=utf-8" (ConvertTo-JsonText @{
+      ok = $false
+      error = "A lista do GitHub bateu no limite e o pacote inteiro não baixou. Espera um pouco e tenta de novo."
+    })
+  }
 }
 
 function Apply-UpdatePlan($Plan) {
@@ -500,19 +548,49 @@ function Handle-Api($Context, [string]$Path, [string]$Method) {
 
   if ($Path -eq "/api/update") {
     $apply = $false
+    $zip = $false
     if ($Method -eq "POST") {
       $raw = Read-RequestBody $Context
       if ($raw) {
         try {
           $body = $raw | ConvertFrom-Json
           if ($body.apply -eq $true) { $apply = $true }
+          if ($body.zip -eq $true) { $zip = $true }
         } catch { }
       }
     } elseif ($Context.Request.QueryString["apply"] -eq "1") {
       $apply = $true
     }
 
-    $plan = Get-UpdatePlan
+    if ($apply -and $zip) {
+      Write-ZipFallback $Context
+      return
+    }
+
+    try {
+      $plan = Get-UpdatePlan
+    } catch {
+      if ($_.Exception.Message -match "limitou as consultas") {
+        if (Test-DirtyGit) {
+          Write-HttpText $Context 500 "application/json; charset=utf-8" (ConvertTo-JsonText @{
+            ok = $false
+            error = "O GitHub limitou a lista. Esta pasta tem alteração local no git, então o botão não substitui os arquivos. Atualiza com git pull."
+          })
+          return
+        }
+        if ($apply) {
+          Write-ZipFallback $Context
+        } else {
+          Write-HttpText $Context 200 "application/json; charset=utf-8" (ConvertTo-JsonText @{
+            ok = $true
+            viaZip = $true
+            rateLimited = $true
+          })
+        }
+        return
+      }
+      throw
+    }
     if ($apply) {
       $result = Apply-UpdatePlan $plan
       Write-HttpText $Context 200 "application/json; charset=utf-8" (ConvertTo-JsonText $result)

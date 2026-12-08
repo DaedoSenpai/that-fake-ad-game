@@ -138,6 +138,24 @@
       hp: 640, dmg: 34, range: 70, fire: 1.1, speed: 130, size: 20, color: "#4a7a32", kind: "mini_mantis", boss: true,
       blurb: "Miniboss do Fortilax. Some, corta e abre leque de foices."
     },
+    nemesis_vespa: {
+      name: "Vespa",
+      title: "A que escolhe o comandante",
+      hp: 210, dmg: 16, range: 36, fire: 0.6, speed: 150, size: 15, color: "#e2b423", kind: "nemesis_wasp", flying: true,
+      blurb: "Entra numa onda aleatória e investe no comandante."
+    },
+    nemesis_carrapato: {
+      name: "Carrapato",
+      title: "O que não solta",
+      hp: 280, dmg: 14, range: 28, fire: 2, speed: 78, size: 13, color: "#8a3040", kind: "nemesis_tick",
+      blurb: "Entra numa onda aleatória, gruda num soldado e suga a vida dele."
+    },
+    nemesis_cigarra: {
+      name: "Cigarra",
+      title: "O grito da leva",
+      hp: 240, dmg: 0, range: 160, fire: 0.6, speed: 54, size: 17, color: "#6f9a3a", kind: "nemesis_cicada", flying: true,
+      blurb: "Entra numa onda aleatória. Enquanto ela viver, o esquadrão anda mais devagar."
+    },
     chefe_comandante: {
       name: "Kaska O Marechal do Avanço",
       title: "A ponta de lança do enxame",
@@ -444,6 +462,12 @@
       { type: "active", name: "Camuflagem", desc: "Fica invisível e persegue.", icon: "🌫" },
       { type: "active", name: "Leque", desc: "Três foices em arco na frente.", icon: "☽" }
     ];
+    E.nemesis_vespa.passive = { name: "Caça", desc: "Ignora a tropa e vai no comandante." };
+    E.nemesis_vespa.active = { name: "Investida", desc: "Dispara em linha reta e acerta o comandante." };
+    E.nemesis_carrapato.passive = { name: "Grude", desc: "Prefere um soldado. Se não tiver, vai no comandante." };
+    E.nemesis_carrapato.active = { name: "Sucção", desc: "Grudado, tira 45% do dano dele a cada meio segundo e recupera 3% da própria vida." };
+    E.nemesis_cigarra.passive = { name: "Grito", desc: "Enquanto viver, o esquadrão anda 38% mais devagar." };
+    E.nemesis_cigarra.active = { name: "Pulso", desc: "De vez em quando a tela treme. O tiro normal dela não existe." };
   })();
 
   G.maxUnits = function () {
@@ -529,8 +553,6 @@
     var name = "portrait-" + k + ".png";
     var urls = [];
     if (folder) urls.push("img/" + folder + "/" + name);
-    if (folder !== "aliados") urls.push("img/aliados/" + name);
-    if (folder !== "inimigos") urls.push("img/inimigos/" + name);
     urls.push("img/" + name);
     return urls;
   };
@@ -543,9 +565,14 @@
     return urls;
   };
 
+  function portraitStoreKey(k, folder) {
+    return (folder || "aliados") + "/" + k;
+  }
+
   function loadPortrait(k, folder) {
-    if (G.portraitImgs[k]) return;
-    G.portraitImgs[k] = G.loadImg(G.portraitUrls(k, folder));
+    var store = portraitStoreKey(k, folder);
+    if (G.portraitImgs[store]) return;
+    G.portraitImgs[store] = G.loadImg(G.portraitUrls(k, folder));
   }
 
   G.preloadPortraits = function () {
@@ -554,9 +581,9 @@
     if (G.ENEMY_DEFS) {
       Object.keys(G.ENEMY_DEFS).forEach(function (k) {
         var d = G.ENEMY_DEFS[k];
-        if (d && d.boss && !d.codexHide && !d.fake) loadPortrait(k, "inimigos");
+        if (d && !d.codexHide && !d.fake) loadPortrait(k, "inimigos");
       });
-      var extra = ["fuzileiro_alien", "batedor_alien", "pistoleiro_alien", "fogueira", "kaska_sentry", "abelha_enfermeira", "abelha_arquiteta", "chefe_comandante_p2"];
+      var extra = ["chefe_comandante_p2"];
       for (var ei = 0; ei < extra.length; ei++) loadPortrait(extra[ei], "inimigos");
     }
   };
@@ -4708,6 +4735,57 @@
       oval(ctx, s * 0.35, 0, s * 0.32, s * 0.28, "#6aaa44");
       eye(ctx, s * 0.48, -s * 0.1, s * 0.1, "#1a0808");
       eye(ctx, s * 0.48, s * 0.1, s * 0.1, "#1a0808");
+    } else if (t === "nemesis_vespa") {
+      insectLegs(ctx, s * 0.85, 3, "#2a1a08");
+      ctx.strokeStyle = "rgba(180, 200, 220, 0.55)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.1, -s * 0.15);
+      ctx.lineTo(-s * 0.7, -s * 0.85);
+      ctx.lineTo(s * 0.15, -s * 0.55);
+      ctx.moveTo(-s * 0.1, s * 0.15);
+      ctx.lineTo(-s * 0.7, s * 0.85);
+      ctx.lineTo(s * 0.15, s * 0.55);
+      ctx.stroke();
+      oval(ctx, -s * 0.35, 0, s * 0.55, s * 0.42, "#1a1408");
+      oval(ctx, -s * 0.35, 0, s * 0.42, s * 0.28, "#e2b423");
+      oval(ctx, s * 0.28, 0, s * 0.38, s * 0.32, "#f0d060");
+      ctx.fillStyle = "#111";
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.7, 0);
+      ctx.lineTo(-s * 1.15, 0);
+      ctx.lineTo(-s * 0.72, -s * 0.12);
+      ctx.fill();
+      eye(ctx, s * 0.42, -s * 0.1, s * 0.1, "#ffd24a");
+      eye(ctx, s * 0.42, s * 0.1, s * 0.1, "#ffd24a");
+    } else if (t === "nemesis_carrapato") {
+      insectLegs(ctx, s * 0.55, 4, "#3a1820");
+      oval(ctx, -s * 0.05, 0, s * 0.95, s * 0.72, "#5a2834");
+      oval(ctx, s * 0.35, 0, s * 0.42, s * 0.38, "#8a3040");
+      ctx.fillStyle = "#e8d0c0";
+      ctx.beginPath();
+      ctx.moveTo(s * 0.55, -s * 0.08);
+      ctx.lineTo(s * 1.05, -s * 0.28);
+      ctx.lineTo(s * 0.7, 0);
+      ctx.fill();
+      eye(ctx, s * 0.48, -s * 0.12, s * 0.09, "#ff4030");
+      eye(ctx, s * 0.48, s * 0.12, s * 0.09, "#ff4030");
+    } else if (t === "nemesis_cigarra") {
+      ctx.strokeStyle = "rgba(170, 210, 140, 0.45)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.2);
+      ctx.lineTo(-s * 0.85, -s * 1.15);
+      ctx.lineTo(s * 0.35, -s * 0.45);
+      ctx.moveTo(0, s * 0.2);
+      ctx.lineTo(-s * 0.85, s * 1.15);
+      ctx.lineTo(s * 0.35, s * 0.45);
+      ctx.stroke();
+      insectLegs(ctx, s * 0.7, 3, "#243018");
+      oval(ctx, -s * 0.25, 0, s * 0.7, s * 0.48, "#4a6a28");
+      oval(ctx, s * 0.4, 0, s * 0.4, s * 0.36, "#7aaa44");
+      eye(ctx, s * 0.55, -s * 0.1, s * 0.14, "#101408");
+      eye(ctx, s * 0.55, s * 0.1, s * 0.14, "#101408");
     } else if (t === "chefe_vulto") {
       drawGlinder(ctx, e, s);
     } else if (t === "chefe_arklan") {
@@ -8432,7 +8510,7 @@
     }
     if (imgKey && G.portraitImgs) {
       G.preloadPortraits();
-      var face = G.portraitImgs[imgKey];
+      var face = G.portraitImgs[(team === "enemy" ? "inimigos" : "aliados") + "/" + imgKey];
       if (face && !(face.complete && face.naturalWidth)) {
         face.onload = function () {
           G.drawPortrait(canvas, team, key, locked, portraitKey);

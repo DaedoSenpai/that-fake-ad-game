@@ -8770,6 +8770,7 @@
     }
     var dashing = (state.dashT || 0) > 0;
     var speedMul = squadSpeedMul(state, dashing ? { ignoreSlow: true } : null);
+    if (!dashing && (state.cicadaSlow || 0) > 0 && state.cicadaSlow < 1) speedMul *= state.cicadaSlow;
     if (!dashing && (state.honeyPin || 0) > 0) {
       state.honeyPin = Math.max(0, state.honeyPin - dt);
       speedMul *= 0.12;
@@ -8785,7 +8786,7 @@
       return;
     }
     if (state.stageIntro) return;
-    if (state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "fade")) return;
+    if (state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "close" || state.stageOutro.phase === "black" || state.stageOutro.phase === "fade")) return;
     var walkSp = SQUAD_SPEED * speedMul;
     var vx = 0;
     var vy = 0;
@@ -9008,7 +9009,7 @@
           if (u.veilFogT > 0) spd *= 0.62;
           var follow = Math.max(6.5, spd / 28);
           if (state.dashPopT > 0) follow = Math.max(follow, 14);
-          if (state.stageOutro && state.stageOutro.phase === "march") {
+          if (state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "close" || state.stageOutro.phase === "black")) {
             follow = 10;
             face(u, u.x, u.y - 40, dt);
           } else if (state.stageIntro) {
@@ -9036,11 +9037,11 @@
         if (u.burnT <= 0) u.burnDps = 0;
       }
       var faceP = fireAimPoint(state);
-      if (!(state.stageOutro && state.stageOutro.phase === "march") && !state.stageIntro) {
+      if (!(state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "close" || state.stageOutro.phase === "black")) && !state.stageIntro) {
         face(u, faceP.x, faceP.y, dt);
       }
     }
-    separateBodies(state.units, state, !(state.stageOutro && state.stageOutro.phase === "march") && !state.stageIntro);
+    separateBodies(state.units, state, !(state.stageOutro && (state.stageOutro.phase === "march" || state.stageOutro.phase === "close" || state.stageOutro.phase === "black")) && !state.stageIntro);
     if (cmd) {
       cmd.x = state.squad.x;
       cmd.y = state.squad.y;
@@ -9083,8 +9084,92 @@
     state.floaters.push(G.createFloater(e.x, e.y - 16, "boom", "#c86a3a"));
   }
 
+  function tickNemesisWasp(state, e, dt, spd) {
+    var cmd = commanderOf(state);
+    var target = (cmd && cmd.hp > 0) ? cmd : { x: state.squad.x, y: state.squad.y, def: { size: 12 }, hp: 1 };
+    var d = dist(e, target);
+    if ((e.diveT || 0) > 0) {
+      e.diveT -= dt;
+      moveTowards(e, e.diveX, e.diveY, spd * 2.6, dt);
+      if (target.hp > 0 && d < e.def.size + (target.def.size || 12) + 10 && e.contactCd <= 0) {
+        e.contactCd = 0.55;
+        e.diveT = 0;
+        hurt(state, target, e.def.dmg, e.x, e.y);
+        G.burst(state, e.x, e.y, "#ffd24a", 8, 48);
+        G.audio.hit();
+      }
+      return;
+    }
+    chase(state, e, target, spd, dt);
+    if (d < 168 && e.cooldown <= 0) {
+      e.cooldown = 1.7;
+      e.diveT = 0.42;
+      e.diveX = target.x;
+      e.diveY = target.y;
+    }
+  }
+
+  function tickNemesisTick(state, e, dt, spd) {
+    var host = null;
+    var i;
+    if (e.latchId) {
+      for (i = 0; i < state.units.length; i++) {
+        if (state.units[i].id === e.latchId && state.units[i].hp > 0 && !state.units[i].stowed) host = state.units[i];
+      }
+    }
+    if (host) {
+      e.held = true;
+      e.x = host.x + 8;
+      e.y = host.y - 4;
+      e.vx = e.vy = 0;
+      e.latchT = (e.latchT || 0) - dt;
+      if (e.latchT <= 0) {
+        e.latchT = 0.5;
+        hurt(state, host, Math.max(1, Math.round(e.def.dmg * 0.45)), e.x, e.y);
+        if (G.invasion && G.invasion.heal) G.invasion.heal(e, e.maxHp * 0.03);
+        else e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.03);
+        G.burst(state, host.x, host.y, "#c45a6a", 4, 18);
+      }
+      return;
+    }
+    e.held = false;
+    e.latchId = 0;
+    var prey = null;
+    var best = 1e9;
+    for (i = 0; i < state.units.length; i++) {
+      var unit = state.units[i];
+      if (unit.hp <= 0 || unit.commander || unit.stowed) continue;
+      var dd = dist(e, unit);
+      if (dd < best) {
+        best = dd;
+        prey = unit;
+      }
+    }
+    if (!prey) prey = commanderOf(state);
+    if (!prey || prey.hp <= 0) return;
+    chase(state, e, prey, spd, dt);
+    if (dist(e, prey) < e.def.size + (prey.def.size || 12) + 8) {
+      e.latchId = prey.id;
+      e.latchT = 0.15;
+      e.held = true;
+    }
+  }
+
+  function tickNemesisCicada(state, e, dt, spd) {
+    state.cicadaSlow = 0.62;
+    var d = dist(e, state.squad);
+    if (d < 110) walkTowards(e, e.x * 2 - state.squad.x, e.y * 2 - state.squad.y, spd, dt);
+    else if (d > 240) chase(state, e, state.squad, spd * 0.85, dt);
+    if (e.cooldown <= 0) {
+      e.cooldown = 1.6;
+      G.burst(state, e.x, e.y, "#c6e27a", 12, 70);
+      state.shake = Math.max(state.shake || 0, 2.2);
+    }
+  }
+
   function updateEnemies(state, dt) {
     if (G.invasion && G.invasion.cinematic(state)) return;
+    state.cicadaSlow = 0;
     var units = state.units;
     for (var i = 0; i < state.enemies.length; i++) {
       var e = state.enemies[i];
@@ -9174,9 +9259,14 @@
         }
       } else {
         target = nearest(units, e.x, e.y);
+        var nemBait = null;
         if (G.tactics && G.tactics.enemyTarget) {
-          var bait = G.tactics.enemyTarget(state, e);
-          if (bait) target = bait;
+          nemBait = G.tactics.enemyTarget(state, e);
+          if (nemBait) target = nemBait;
+        }
+        if (!nemBait && e.huntCommander) {
+          var huntNem = commanderOf(state);
+          if (huntNem && huntNem.hp > 0) target = huntNem;
         }
         if (G.tactics && G.tactics.enemyAim) target = G.tactics.enemyAim(state, e, target);
       }
@@ -9218,7 +9308,13 @@
         }
       }
 
-      if (kind === "melee") {
+      if (kind === "nemesis_wasp") {
+        tickNemesisWasp(state, e, dt, spd);
+      } else if (kind === "nemesis_tick") {
+        tickNemesisTick(state, e, dt, spd);
+      } else if (kind === "nemesis_cicada") {
+        tickNemesisCicada(state, e, dt, spd);
+      } else if (kind === "melee") {
         chase(state, e, target, spd, dt);
         if (d < e.def.range + target.def.size && e.contactCd <= 0) {
           e.contactCd = 0.32;

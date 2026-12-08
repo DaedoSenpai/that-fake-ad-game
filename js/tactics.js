@@ -905,16 +905,20 @@
     return true;
   }
 
-  function guerrillaFireAt(state, kind, x, y) {
+  function guerrillaFireAt(state, kind, x, y, opt) {
     ensure(state);
+    opt = opt || {};
+    var quiet = !!opt.quiet;
     var pos = guerrillaClamp(state, x, y);
     var cmd = lead(state, "comandante");
     var o = state.cmdOrders;
     if (kind === "square") {
       if (o.crate > 0) {
-        var waitAt = cmd || pos;
-        var upName = G.upgrades && G.upgrades.cmdSlice ? G.upgrades.cmdSlice("up").name : "aura";
-        state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, upName.toLowerCase() + " em recarga", "#7cffb0"));
+        if (!quiet) {
+          var waitAt = cmd || pos;
+          var upName = G.upgrades && G.upgrades.cmdSlice ? G.upgrades.cmdSlice("up").name : "aura";
+          state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, upName.toLowerCase() + " em recarga", "#7cffb0"));
+        }
         return false;
       }
       if (!cmd || cmd.hp <= 0) return false;
@@ -934,11 +938,13 @@
       var waitAt = cmd || here;
       var recB = G.upgrades && G.upgrades.cmdKit && G.upgrades.cmdKit("recruit") === "b";
       if (!recB && (state.cmdRecruitUsed | 0) >= guerRecruitCap()) {
-        state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, "limite da fase", "#9ad4ff"));
+        if (!quiet) state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, "limite da fase", "#9ad4ff"));
         return false;
       }
       if (o.recruit > 0) {
-        state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, recB ? "arquivos em recarga" : "recruta em recarga", recB ? "#ffd24a" : "#9ad4ff"));
+        if (!quiet) {
+          state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, recB ? "arquivos em recarga" : "recruta em recarga", recB ? "#ffd24a" : "#9ad4ff"));
+        }
         return false;
       }
       if (recB) {
@@ -949,7 +955,7 @@
       } else {
         if (G.soldierCount && G.soldierCount(state) >= G.maxUnits()) {
           if (!(G.merge && G.merge.benchRoom && G.merge.benchRoom(state))) {
-            state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, "esquadrão cheio", "#9ad4ff"));
+            if (!quiet) state.floaters.push(G.createFloater(waitAt.x, waitAt.y - 18, "esquadrão cheio", "#9ad4ff"));
             return false;
           }
           G.merge.benchPush(state, "recruta");
@@ -963,8 +969,10 @@
       o.recruit = guerCd("recruit");
     } else if (kind === "triangle") {
       if (o.strike > 0) {
-        var strikeName = G.upgrades && G.upgrades.cmdSlice ? G.upgrades.cmdSlice("strike").name.toLowerCase() : "airstrike";
-        state.floaters.push(G.createFloater(pos.x, pos.y - 18, strikeName + " em recarga", "#ff9a3a"));
+        if (!quiet) {
+          var strikeName = G.upgrades && G.upgrades.cmdSlice ? G.upgrades.cmdSlice("strike").name.toLowerCase() : "airstrike";
+          state.floaters.push(G.createFloater(pos.x, pos.y - 18, strikeName + " em recarga", "#ff9a3a"));
+        }
         return false;
       }
       var cluster = G.upgrades && G.upgrades.cmdKit && G.upgrades.cmdKit("strike") === "b";
@@ -1182,6 +1190,7 @@
       if (u.hp > 0 && u.def.active && u.def.active.id === id) {
         cd = u.def.active.cd;
         if (G.upgrades && G.upgrades.activeCdMul) cd *= G.upgrades.activeCdMul(u);
+        if (G.invasion && G.invasion.cdMul) cd *= G.invasion.cdMul((state.run && state.run.invasion) | 0);
         break;
       }
     }
@@ -1189,6 +1198,27 @@
       var other = state.units[j];
       if (other.hp > 0 && other.def.active && other.def.active.id === id) other.activeCd = cd;
     }
+  }
+
+  function autoGuerrillaSlice(state) {
+    ensure(state);
+    var o = state.cmdOrders;
+    var recB = G.upgrades && G.upgrades.cmdKit && G.upgrades.cmdKit("recruit") === "b";
+    var recLeft = Math.max(0, guerRecruitCap() - (state.cmdRecruitUsed | 0));
+    if ((o.strike || 0) <= 0) return "triangle";
+    if ((o.crate || 0) <= 0) return "square";
+    if ((o.recruit || 0) <= 0 && (recB || recLeft > 0)) return "circle";
+    return null;
+  }
+
+  function autoForceSlice(state) {
+    ensure(state);
+    var o = state.forceOrders;
+    if ((o.push || 0) <= 0) return "push";
+    if ((o.pull || 0) <= 0) return "pull";
+    if ((o.saber || 0) <= 0) return "saber";
+    if ((o.spin || 0) <= 0) return "spin";
+    return null;
   }
 
   function autoCast(state) {
@@ -1218,7 +1248,8 @@
     try {
       for (var i = 0; i < list.length && fired < 2; i++) {
         var u = list[i];
-        if (!u || u.activeCd > 0 || u.activeHeld) continue;
+        if (!u || (u.activeCd || 0) > 0 || u.activeHeld) continue;
+        if ((u.extraKey ? (u.extraHost && (u.extraHost.extraActiveCd || 0) > 0) : false)) continue;
         if (!u.def || !u.def.active) continue;
         var id = u.def.active.id;
         if (skip[id]) continue;
@@ -1229,9 +1260,13 @@
           putActiveOnCd(state, "airstrike");
           ok = true;
         } else if (id === "guerrilla") {
-          ok = !!guerrillaFireAt(state, "triangle", p.x, p.y);
+          var gSlice = autoGuerrillaSlice(state);
+          if (!gSlice) continue;
+          ok = !!guerrillaFireAt(state, gSlice, p.x, p.y, { quiet: true });
         } else if (id === "force_menu") {
-          ok = !!forceFireAt(state, u, "push", p.x, p.y);
+          var fSlice = autoForceSlice(state);
+          if (!fSlice) continue;
+          ok = !!forceFireAt(state, u, fSlice, p.x, p.y, { quiet: true });
         } else if (id === "deploy") {
           if ((state.scrap || 0) < 10) continue;
           state.scrap -= 10;
@@ -1239,14 +1274,15 @@
           putActiveOnCd(state, "deploy");
           ok = true;
         } else if (id === "force_pull") {
+          ensure(state);
+          if ((state.forceOrders.pull || 0) > 0) continue;
           ok = !!forcePullWell(state, u, p);
           if (ok) {
-            ensure(state);
             state.forceOrders.pull = forceCd("pull");
             u.activeFlash = 0.45;
           }
         } else {
-          ok = C().useActive(state, i) !== false;
+          ok = C().useActive(state, i) === true;
         }
         if (ok) fired++;
       }
@@ -1275,6 +1311,7 @@
     var id = u.def.active.id;
     var cd = u.def.active.cd;
     if (G.upgrades && G.upgrades.activeCdMul) cd *= G.upgrades.activeCdMul(u);
+    if (G.invasion && G.invasion.cdMul) cd *= G.invasion.cdMul((state.run && state.run.invasion) | 0);
     for (var i = 0; i < state.units.length; i++) {
       var other = state.units[i];
       if (other.hp > 0 && other.def.active && other.def.active.id === id) other.activeCd = cd;
@@ -3704,11 +3741,12 @@
     return true;
   }
 
-  function forceFireAt(state, u, kind, x, y) {
+  function forceFireAt(state, u, kind, x, y, opt) {
     ensure(state);
+    opt = opt || {};
     var o = state.forceOrders;
     if ((o[kind] || 0) > 0) {
-      state.floaters.push(G.createFloater(u.x, u.y - 18, "em recarga", "#e8b0ff"));
+      if (!opt.quiet) state.floaters.push(G.createFloater(u.x, u.y - 18, "em recarga", "#e8b0ff"));
       return false;
     }
     var at = { x: x, y: y };

@@ -117,6 +117,13 @@
     }
     if (name === "play") hud.classList.add("hud-enter");
     else hud.classList.remove("hud-enter");
+    var lab = document.getElementById("nemesis-lab");
+    if (lab) lab.hidden = !(name === "play" && state.debugOpts && state.debugOpts.sandbox);
+    if (name === "menu") renderInvasion();
+    else {
+      var sideBoard = document.getElementById("invasion-doctrine");
+      if (sideBoard) sideBoard.hidden = true;
+    }
     syncAimCursor();
   }
 
@@ -296,6 +303,31 @@
     syncSettingsUi();
   }
 
+  function fillInvasionSide(board, sideClass, title, items, note) {
+    var side = document.createElement("section");
+    side.className = "invasion-side " + sideClass;
+    var head = document.createElement("p");
+    head.className = "invasion-side-title";
+    head.textContent = title;
+    side.appendChild(head);
+    if (note) {
+      var noteEl = document.createElement("p");
+      noteEl.className = "invasion-note";
+      noteEl.textContent = note;
+      side.appendChild(noteEl);
+    }
+    var i;
+    for (i = 0; i < items.length; i++) {
+      var line = document.createElement("p");
+      var name = document.createElement("strong");
+      name.textContent = items[i].name + ".";
+      line.appendChild(name);
+      line.appendChild(document.createTextNode(" " + items[i].blurb));
+      side.appendChild(line);
+    }
+    board.appendChild(side);
+  }
+
   function renderInvasion() {
     var row = document.getElementById("invasion-row");
     var picks = document.getElementById("invasion-picks");
@@ -313,8 +345,8 @@
       btn.title = locked
         ? "Termina uma run no nível anterior pra abrir."
         : n === 0
-          ? "Campanha padrão."
-          : "Bichos +" + (n * 50) + "% HP, +" + (n * 25) + "% dano, +" + (n * 10) + "% cadência, +" + (n * 5) + "% velocidade. Bosses +" + (n * 30) + "% HP, +" + (n * 20) + "% dano, +" + (n * 5) + "% cadência, +" + (n * 2) + "% velocidade. +" + (n * 10) + "% de quantidade. Chefes das fases 1–" + n + " entram em segunda barra.";
+          ? "Campanha normal, sem regra extra."
+          : "Inimigo comum: +" + (n * 50) + "% de vida, +" + (n * 25) + "% de dano, +" + (n * 10) + "% de cadência e +" + (n * 5) + "% de velocidade. Chefe: +" + (n * 30) + "% de vida, +" + (n * 20) + "% de dano, +" + (n * 5) + "% de cadência e +" + (n * 2) + "% de velocidade. Nasce +" + (n * 10) + "% mais inimigo. Chefes das fases 1 a " + n + " ganham uma segunda fase.";
       btn.onclick = function () {
         if (locked) return;
         G.audio.ui();
@@ -325,6 +357,24 @@
     }
     addPick(0, "Campanha", false);
     for (var i = 1; i <= G.invasion.MAX; i++) addPick(i, String(i), i > unlocked);
+    var board = document.getElementById("invasion-doctrine");
+    var overlay = document.getElementById("overlay");
+    if (!board || board.tagName !== "DIV") {
+      if (board && board.parentNode) board.parentNode.removeChild(board);
+      board = document.createElement("div");
+      board.id = "invasion-doctrine";
+      board.className = "invasion-board";
+    }
+    if (overlay && board.parentNode !== overlay) overlay.appendChild(board);
+    board.className = "invasion-board";
+    board.innerHTML = "";
+    if (sel > 0 && state.mode === "menu" && G.invasion.doctrinesFor) {
+      board.hidden = false;
+      fillInvasionSide(board, "invasion-side-rules", "Invasão", G.invasion.doctrinesFor(sel), "");
+      fillInvasionSide(board, "invasion-side-nemesis", "Nemesis", G.invasion.NEMESIS || [], "Uma delas entra numa onda sem chefe. Só uma por fase.");
+    } else {
+      board.hidden = true;
+    }
     var play = document.getElementById("btn-play");
     if (play) play.textContent = sel > 0 ? "Jogar · Invasão " + sel : "Jogar";
   }
@@ -526,9 +576,11 @@
         G.upgrades.applyCard(card, state);
         state.stageIndex++;
         if (state.stageIndex >= G.STAGES.length) {
+          state.stageGate = null;
           finish(true);
           return;
         }
+        state.stageGate = { iris: 1 };
         G.game.startStage(state);
         showScreen("play");
         G.audio.sync(state, 0);
@@ -1732,6 +1784,7 @@
 
   function showCards() {
     recenterSquad();
+    state.stageGate = { iris: 1 };
     state.offer = G.upgrades.pickThree(state);
     renderCards();
     showScreen("cards");
@@ -2094,13 +2147,16 @@
     if (!stage) return;
     var hudStage = document.getElementById("hud-stage");
     if (hudStage) {
-      hudStage.textContent =
-        (state.debugFight ? "Teste · " : "") +
-        "Fase " + (state.stageIndex + 1) + " · " + stage.name +
-        (state.debugFight && (state.run.invasion | 0) > 0 ? " · Inv " + (state.run.invasion | 0) : "");
+      hudStage.textContent = (state.debugOpts && state.debugOpts.sandbox)
+        ? "Teste · Arena vazia"
+        : (state.debugFight ? "Teste · " : "") +
+          "Fase " + (state.stageIndex + 1) + " · " + stage.name +
+          (state.debugFight && (state.run.invasion | 0) > 0 ? " · Inv " + (state.run.invasion | 0) : "");
     }
     var waveTotal = (state.stageWaves && state.stageWaves.length) || stage.waves.length;
-    var waveTxt = "Onda " + (state.waveIndex + 1) + "/" + waveTotal;
+    var waveTxt = (state.debugOpts && state.debugOpts.sandbox)
+      ? "Sem onda"
+      : "Onda " + (state.waveIndex + 1) + "/" + waveTotal;
     if (state.debugFight && state.debugOpts) {
       var dmgScale = state.debugOpts.dmgMul | 0;
       if (dmgScale > 1) waveTxt += " · " + dmgScale + "×";
@@ -2714,6 +2770,7 @@
       ctx.restore();
     }
     if (G.drawArenaDark) G.drawArenaDark(ctx, state);
+    if (G.invasion && G.invasion.drawEclipse) G.invasion.drawEclipse(ctx, state);
     if ((state.glinderHeat || 0) > 0.04) {
       var hh = Math.min(1, state.glinderHeat);
       ctx.save();
@@ -3190,21 +3247,17 @@
       }
     }
     if (G.drawStageLetterbox) G.drawStageLetterbox(ctx, state);
-    if (state.stageOutro && state.stageOutro.phase === "fade") {
-      var fo = Math.max(0, Math.min(1, state.stageOutro.t / (state.stageOutro.fadeMax || 1.2)));
-      fo = fo * fo * (3 - 2 * fo);
-      ctx.fillStyle = "rgba(6, 8, 16, " + (fo * 0.55) + ")";
-      ctx.fillRect(0, 0, state.W, state.H);
-    }
+    var gateIris = G.stageGateIris ? G.stageGateIris(state) : 0;
     var transBusy = G.stageTransitionBusy && G.stageTransitionBusy(state);
-    if (transBusy) {
-      var hide = 1;
+    if (transBusy || gateIris > 0.02 || state.mode === "cards") {
+      var hide = Math.max(gateIris, 0);
       if (state.stageOutro) {
-        if (state.stageOutro.phase === "march") hide = Math.max(0.2, state.stageOutro.bar || 0);
-        else if (state.stageOutro.phase === "fade") hide = 1;
-        else hide = 0;
+        if (state.stageOutro.phase === "close") hide = Math.max(hide, state.stageOutro.iris || 0);
+        else if (state.stageOutro.phase === "black" || state.stageOutro.phase === "fade") hide = 1;
       } else if (state.stageIntro) {
-        hide = Math.max(0.15, state.stageIntro.bar || 0);
+        hide = Math.max(hide, state.stageIntro.iris != null ? state.stageIntro.iris : 0.2);
+      } else if (state.mode === "cards") {
+        hide = 1;
       }
       hud.style.opacity = String(Math.max(0, 1 - hide));
     } else if (hud.style.opacity === "0" || Number(hud.style.opacity) < 1) {
@@ -3342,6 +3395,29 @@
   };
   document.getElementById("dbg-boss").onclick = function () {
     startPlay(G.debug.playOpts({ lastWave: true }));
+  };
+  document.getElementById("dbg-sandbox").onclick = function () {
+    startPlay(G.debug.playOpts({ sandbox: true }));
+  };
+  function labSpawn(type) {
+    if (!state.debugOpts || !state.debugOpts.sandbox || state.mode !== "play") return;
+    var field = G.playfield(state);
+    var x = (field.x0 + field.x1) / 2 + (Math.random() - 0.5) * 90;
+    var y = field.y0 + 56;
+    G.game.spawnAt(state, type, x, y);
+    var def = G.ENEMY_DEFS[type];
+    if (def) state.banner = { text: def.name, t: 1.2 };
+    G.audio.ui();
+  }
+  document.getElementById("lab-vespa").onclick = function () { labSpawn("nemesis_vespa"); };
+  document.getElementById("lab-carrapato").onclick = function () { labSpawn("nemesis_carrapato"); };
+  document.getElementById("lab-cigarra").onclick = function () { labSpawn("nemesis_cigarra"); };
+  document.getElementById("lab-clear").onclick = function () {
+    if (!state.debugOpts || !state.debugOpts.sandbox) return;
+    state.enemies = [];
+    state.cicadaSlow = 0;
+    state.projectiles = (state.projectiles || []).filter(function (p) { return p.team !== "enemy"; });
+    G.audio.ui();
   };
   document.getElementById("pause-modal").onclick = function (ev) {
     if (ev.target.id === "pause-modal") {
